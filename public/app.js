@@ -14,6 +14,7 @@ let currentMode = "voice"; // "voice" | "input"
 let idleExprTimer = null;
 let talkExprTimer = null;
 let cachedCuteVoice = null;
+let activeSpriteUrl = "./DEMO-stand_2.jpg";
 const spriteCols = 8;
 const spriteRows = 4;
 
@@ -82,15 +83,25 @@ function prettifySpeechText(rawText) {
     .trim();
 }
 
-// スプライトシート画像のパス解決
+// 全スプライト要素へ読み込んだ画像を反映
+function applySpriteUrlToAll(src) {
+  activeSpriteUrl = src;
+  document.querySelectorAll(".stand-sprite, .stand-loading, .stand-sm, .stand-mini").forEach((el) => {
+    el.style.backgroundImage = `url("${src}")`;
+    el.style.backgroundSize = `${spriteCols * 100}% ${spriteRows * 100}%`;
+    el.style.backgroundRepeat = "no-repeat";
+  });
+}
+
+// スプライトシート画像のパス解決（DEMO-stand_2.jpg 優先）
 function resolveCharSpriteImage() {
   const candidatesSrc = [
-    "./Chara-Stand.jpg",
-    "./Chara-Stand.jpeg",
-    "./Chara-Stand.png",
-    "./watermarked_img_13340197076346550303.jpg",
+    "./DEMO-stand_2.jpg",
     "./DEMO-stand_2.jpeg",
+    "./DEMO-stand_2.png",
+    "./Chara-Stand.jpg",
     "./DEMO-stand.jpeg",
+    "./DEMO-stand.jpg",
   ];
 
   const tryNext = (index) => {
@@ -98,7 +109,8 @@ function resolveCharSpriteImage() {
     const src = candidatesSrc[index];
     const probe = new Image();
     probe.onload = () => {
-      document.documentElement.style.setProperty("--char-sprite-url", `url("${src}")`);
+      applySpriteUrlToAll(src);
+      setCharacterState("idle");
     };
     probe.onerror = () => tryNext(index + 1);
     probe.src = src;
@@ -114,6 +126,8 @@ function setStandFrame(el, col, row) {
   const safeRow = Math.max(0, Math.min(spriteRows - 1, row));
   const xPct = (safeCol / (spriteCols - 1)) * 100;
   const yPct = (safeRow / (spriteRows - 1)) * 100;
+  el.style.backgroundImage = `url("${activeSpriteUrl}")`;
+  el.style.backgroundSize = `${spriteCols * 100}% ${spriteRows * 100}%`;
   el.style.backgroundPosition = `${xPct}% ${yPct}%`;
 }
 
