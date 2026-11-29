@@ -83,12 +83,12 @@ function prettifySpeechText(rawText) {
 // スプライトシート画像のパス解決（8列×4行）
 function resolveCharSpriteImage() {
   const candidatesSrc = [
+    "./Chara-Stand.jpg",
+    "./watermarked_img_13340197076346550303.jpg",
     "./DEMO-stand_2.jpeg",
-    "./DEMO-stand_2.jpg",
-    "./DEMO-stand_2.png",
     "./DEMO-stand.jpeg",
     "./DEMO-stand.jpg",
-    "./DEMO-stand.png"
+    "./DEMO-stand.png",
   ];
 
   const tryNext = (index) => {
@@ -108,7 +108,6 @@ function resolveCharSpriteImage() {
 // 8列 x 4行のスプライトシートの指定コマ（col: 0..7, row: 0..3）を適用
 function setStandFrame(el, col, row) {
   if (!el) return;
-  // 8分割（0〜7）、4分割（0〜3）の正確なパーセンテージ計算
   const xPct = (col / 7) * 100;
   const yPct = (row / 3) * 100;
   el.style.backgroundPosition = `${xPct}% ${yPct}%`;
@@ -121,14 +120,14 @@ function stopExprLoops() {
   talkExprTimer = null;
 }
 
-// 待機中のコマ送りアニメーション（1行目の0〜7コマをゆっくり循環、瞬き・呼吸感）
+// 待機中のコマ送りアニメーション（1行目の0〜7コマを循環）
 function startIdleAnimation() {
   stopExprLoops();
   const standSprite = $("standSprite");
   const replySprite = $("replyStandSprite");
   const frames = [
-    [0, 0], [1, 0], [2, 0], [3, 0], 
-    [4, 0], [5, 0], [6, 0], [7, 0]
+    [0, 0], [1, 0], [2, 0], [3, 0],
+    [4, 0], [5, 0], [6, 0], [7, 0],
   ];
   let idx = 0;
 
@@ -142,7 +141,7 @@ function startIdleAnimation() {
   idleExprTimer = setInterval(() => {
     idx += 1;
     applyCurrent();
-  }, 400); // すこし早めのテンポ
+  }, 400);
 }
 
 // 音声モード画面 / 文字入力モード画面 の切り替え
@@ -184,10 +183,9 @@ function setCharacterState(state, bubbleText) {
 
   if (state === "listening") {
     avatar.classList.add("char-listening");
-    // 2行目の聞き取り状態（例: 8〜15番のコマ、またはそのうち動きが大きいコマをループ）
     const listenFrames = [
       [0, 1], [1, 1], [2, 1], [3, 1],
-      [4, 1], [5, 1], [6, 1], [7, 1]
+      [4, 1], [5, 1], [6, 1], [7, 1],
     ];
     let idx = 0;
     const applyListen = () => {
@@ -204,10 +202,9 @@ function setCharacterState(state, bubbleText) {
   } else if (state === "speaking") {
     avatar.classList.add("char-speaking");
     if (replyAvatar) replyAvatar.classList.add("char-speaking");
-    // 3行目のお話し中ポーズ（16〜23コマ、口にあたる光の動きや体を少し動かしてアピール）
     const talkFrames = [
       [0, 2], [1, 2], [2, 2], [3, 2],
-      [4, 2], [5, 2], [6, 2], [7, 2]
+      [4, 2], [5, 2], [6, 2], [7, 2],
     ];
     let idx = 0;
     const applyTalk = () => {
@@ -219,14 +216,13 @@ function setCharacterState(state, bubbleText) {
     talkExprTimer = setInterval(() => {
       idx += 1;
       applyTalk();
-    }, 200); // よく動く
+    }, 200);
     badge.textContent = "💬 お話し中";
     badge.className = "text-[10px] font-bold px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-700";
   } else if (state === "thinking") {
     avatar.classList.add("char-idle");
-    // 4行目の検索・ロード・ぐるぐる表示（24〜25コマ付近）
     const thinkFrames = [
-      [0, 3], [1, 3], [2, 3], [3, 3]
+      [0, 3], [1, 3], [2, 3], [3, 3],
     ];
     let idx = 0;
     const applyThink = () => {
@@ -242,7 +238,6 @@ function setCharacterState(state, bubbleText) {
     badge.className = "text-[10px] font-bold px-2.5 py-1 rounded-full bg-amber-100 text-amber-800";
   } else if (state === "error") {
     avatar.classList.add("char-idle");
-    // 4行目の終わりにある赤っぽい「エラー」状態
     setStandFrame(standSprite, 7, 3);
     badge.textContent = "⚠️ エラー";
     badge.className = "text-[10px] font-bold px-2.5 py-1 rounded-full bg-rose-100 text-rose-700";
