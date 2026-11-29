@@ -99,7 +99,6 @@ function resolveCharSpriteImage() {
     const probe = new Image();
     probe.onload = () => {
       document.documentElement.style.setProperty("--char-sprite-url", `url("${src}")`);
-      setCharacterState("idle");
     };
     probe.onerror = () => tryNext(index + 1);
     probe.src = src;

@@ -81,7 +81,7 @@ body {
   animation: charTalk 0.55s ease-in-out infinite;
 }
 
-/* 8列×4行 スプライト（縦長つぶれ・黒背景ズレ防止） */
+/* スプライト共通（固定サイズで確実に描画） */
 .stand-sprite,
 .stand-loading,
 .stand-sm,
@@ -90,29 +90,29 @@ body {
   background-size: 800% 400%;
   background-position: 0% 0%;
   background-repeat: no-repeat;
-  background-color: #090d16;
   border-radius: 16px;
 }
 
 .stand-sprite {
-  width: 120px;
-  height: 112px;
+  width: 140px;
+  height: 120px;
 }
 
 .stand-loading {
-  width: 84px;
-  height: 78px;
+  width: 100px;
+  height: 86px;
+  background-position: 42.8571% 100%;
   animation: charFloat 0.9s ease-in-out infinite;
 }
 
 .stand-sm {
-  width: 44px;
-  height: 40px;
+  width: 48px;
+  height: 42px;
   border-radius: 10px;
 }
 
 .stand-mini {
-  width: 36px;
+  width: 38px;
   height: 32px;
   border-radius: 8px;
 }
