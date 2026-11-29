@@ -14,7 +14,8 @@ let currentMode = "voice"; // "voice" | "input"
 let idleExprTimer = null;
 let talkExprTimer = null;
 let cachedCuteVoice = null;
-let spriteRows = 2; // 画像の比率から自動判定（2行 or 4行）
+const spriteCols = 8;
+const spriteRows = 4;
 
 let searchSettings = {
   includeFlight: true,
@@ -81,25 +82,6 @@ function prettifySpeechText(rawText) {
     .trim();
 }
 
-// 画像の実際の縦横サイズから行数（2行 or 4行）と1コマの正確な縦幅を自動計算
-function applySpriteAspectFromImage(img, src) {
-  const cols = 8;
-  const imgRatio = img.naturalWidth / img.naturalHeight;
-  spriteRows = imgRatio >= 2.0 ? 2 : 4;
-
-  const cellW = img.naturalWidth / cols;
-  const cellH = img.naturalHeight / spriteRows;
-  const cellAspect = cellH / cellW;
-
-  const root = document.documentElement.style;
-  root.setProperty("--char-sprite-url", `url("${src}")`);
-  root.setProperty("--char-bg-height-pct", `${spriteRows * 100}%`);
-  root.setProperty("--char-main-h", `${Math.round(112 * cellAspect)}px`);
-  root.setProperty("--char-load-h", `${Math.round(72 * cellAspect)}px`);
-  root.setProperty("--char-sm-h", `${Math.round(36 * cellAspect)}px`);
-  root.setProperty("--char-mini-h", `${Math.round(28 * cellAspect)}px`);
-}
-
 // スプライトシート画像のパス解決
 function resolveCharSpriteImage() {
   const candidatesSrc = [
@@ -116,7 +98,7 @@ function resolveCharSpriteImage() {
     const src = candidatesSrc[index];
     const probe = new Image();
     probe.onload = () => {
-      applySpriteAspectFromImage(probe, src);
+      document.documentElement.style.setProperty("--char-sprite-url", `url("${src}")`);
       setCharacterState("idle");
     };
     probe.onerror = () => tryNext(index + 1);
@@ -126,13 +108,13 @@ function resolveCharSpriteImage() {
   tryNext(0);
 }
 
-// 8列 x spriteRows行 の指定コマを適用（行数が2行でも4行でも自動対応）
+// 8列 x 4行のスプライトシートの指定コマを適用（col: 0..7, row: 0..3）
 function setStandFrame(el, col, row) {
   if (!el) return;
-  const safeCol = col % 8;
-  const safeRow = row % spriteRows;
-  const xPct = (safeCol / 7) * 100;
-  const yPct = spriteRows > 1 ? (safeRow / (spriteRows - 1)) * 100 : 0;
+  const safeCol = Math.max(0, Math.min(spriteCols - 1, col));
+  const safeRow = Math.max(0, Math.min(spriteRows - 1, row));
+  const xPct = (safeCol / (spriteCols - 1)) * 100;
+  const yPct = (safeRow / (spriteRows - 1)) * 100;
   el.style.backgroundPosition = `${xPct}% ${yPct}%`;
 }
 
@@ -225,10 +207,9 @@ function setCharacterState(state, bubbleText) {
   } else if (state === "speaking") {
     avatar.classList.add("char-speaking");
     if (replyAvatar) replyAvatar.classList.add("char-speaking");
-    const talkRow = spriteRows >= 4 ? 2 : 1;
     const talkFrames = [
-      [0, talkRow], [1, talkRow], [2, talkRow], [3, talkRow],
-      [4, talkRow], [5, talkRow], [6, talkRow], [7, talkRow],
+      [0, 2], [1, 2], [2, 2], [3, 2],
+      [4, 2], [5, 2], [6, 2], [7, 2],
     ];
     let idx = 0;
     const applyTalk = () => {
@@ -245,9 +226,8 @@ function setCharacterState(state, bubbleText) {
     badge.className = "text-[10px] font-bold px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-700";
   } else if (state === "thinking") {
     avatar.classList.add("char-idle");
-    const thinkRow = spriteRows >= 4 ? 3 : 1;
     const thinkFrames = [
-      [0, thinkRow], [1, thinkRow], [2, thinkRow], [3, thinkRow],
+      [0, 3], [1, 3], [2, 3], [3, 3],
     ];
     let idx = 0;
     const applyThink = () => {
@@ -263,7 +243,7 @@ function setCharacterState(state, bubbleText) {
     badge.className = "text-[10px] font-bold px-2.5 py-1 rounded-full bg-amber-100 text-amber-800";
   } else if (state === "error") {
     avatar.classList.add("char-idle");
-    setStandFrame(standSprite, 7, spriteRows >= 4 ? 3 : 1);
+    setStandFrame(standSprite, 7, 3);
     badge.textContent = "⚠️ エラー";
     badge.className = "text-[10px] font-bold px-2.5 py-1 rounded-full bg-rose-100 text-rose-700";
   } else {
