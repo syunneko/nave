@@ -81,39 +81,38 @@ body {
   animation: charTalk 0.55s ease-in-out infinite;
 }
 
-/* DEMO-stand_2.jpg 8列×4行 スプライト */
+/* DEMO-stand_2.jpg 8列×4行 スプライト（正方形の黒枠内でキャラを縦長に補正） */
 .stand-sprite,
 .stand-loading,
 .stand-sm,
 .stand-mini {
   background-image: url("./DEMO-stand_2.jpg");
-  background-size: 800% 400%;
-  background-position: 0% 0%;
+  background-size: 800% 540%;
+  background-position: 0% 3.5%;
   background-repeat: no-repeat;
   background-color: #090d16;
   border-radius: 16px;
 }
 
 .stand-sprite {
-  width: 124px;
-  height: 112px;
+  width: 120px;
+  height: 124px;
 }
 
 .stand-loading {
-  width: 88px;
-  height: 80px;
-  background-position: 42.8571% 100%;
+  width: 84px;
+  height: 88px;
   animation: charFloat 0.9s ease-in-out infinite;
 }
 
 .stand-sm {
-  width: 44px;
-  height: 40px;
+  width: 42px;
+  height: 44px;
   border-radius: 10px;
 }
 
 .stand-mini {
-  width: 36px;
-  height: 32px;
+  width: 34px;
+  height: 36px;
   border-radius: 8px;
 }

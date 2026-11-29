@@ -83,12 +83,12 @@ function prettifySpeechText(rawText) {
     .trim();
 }
 
-// 全スプライト要素へ読み込んだ画像を反映
+// 全スプライト要素へ読み込んだ画像を反映（縦率 540% でキャラのつぶれを解消）
 function applySpriteUrlToAll(src) {
   activeSpriteUrl = src;
   document.querySelectorAll(".stand-sprite, .stand-loading, .stand-sm, .stand-mini").forEach((el) => {
     el.style.backgroundImage = `url("${src}")`;
-    el.style.backgroundSize = `${spriteCols * 100}% ${spriteRows * 100}%`;
+    el.style.backgroundSize = "800% 540%";
     el.style.backgroundRepeat = "no-repeat";
   });
 }
@@ -125,9 +125,12 @@ function setStandFrame(el, col, row) {
   const safeCol = Math.max(0, Math.min(spriteCols - 1, col));
   const safeRow = Math.max(0, Math.min(spriteRows - 1, row));
   const xPct = (safeCol / (spriteCols - 1)) * 100;
-  const yPct = (safeRow / (spriteRows - 1)) * 100;
+  // 縦540%拡大に合わせて各行の中央位置へ微調整
+  const rowYPcts = [3.5, 34.5, 65.5, 96.5];
+  const yPct = rowYPcts[safeRow] ?? 0;
+
   el.style.backgroundImage = `url("${activeSpriteUrl}")`;
-  el.style.backgroundSize = `${spriteCols * 100}% ${spriteRows * 100}%`;
+  el.style.backgroundSize = "800% 540%";
   el.style.backgroundPosition = `${xPct}% ${yPct}%`;
 }
 
