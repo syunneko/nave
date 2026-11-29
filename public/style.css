@@ -81,13 +81,13 @@ body {
   animation: charTalk 0.55s ease-in-out infinite;
 }
 
-/* 8列×4行 スプライト（縦横比がつぶれないよう枠サイズを調整） */
+/* スプライト共通（行数・比率は JS が画像サイズから自動補正） */
 .stand-sprite,
 .stand-loading,
 .stand-sm,
 .stand-mini {
   background-image: var(--char-sprite-url, url("./Chara-Stand.jpg"));
-  background-size: 800% 400%;
+  background-size: 800% var(--char-bg-height-pct, 200%);
   background-position: 0% 0%;
   background-repeat: no-repeat;
   background-color: #0b0f19;
@@ -95,25 +95,24 @@ body {
 }
 
 .stand-sprite {
-  width: 152px;
-  height: 116px;
+  width: 112px;
+  height: var(--char-main-h, 168px);
 }
 
 .stand-loading {
-  width: 108px;
-  height: 82px;
-  background-position: 42.8571% 100%;
+  width: 72px;
+  height: var(--char-load-h, 108px);
   animation: charFloat 0.9s ease-in-out infinite;
 }
 
 .stand-sm {
-  width: 52px;
-  height: 40px;
+  width: 36px;
+  height: var(--char-sm-h, 52px);
   border-radius: 10px;
 }
 
 .stand-mini {
-  width: 42px;
-  height: 32px;
+  width: 28px;
+  height: var(--char-mini-h, 40px);
   border-radius: 8px;
 }

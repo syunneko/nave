@@ -14,6 +14,7 @@ let currentMode = "voice"; // "voice" | "input"
 let idleExprTimer = null;
 let talkExprTimer = null;
 let cachedCuteVoice = null;
+let spriteRows = 2; // 画像の比率から自動判定（2行 or 4行）
 
 let searchSettings = {
   includeFlight: true,
@@ -80,15 +81,34 @@ function prettifySpeechText(rawText) {
     .trim();
 }
 
-// スプライトシート画像のパス解決（8列×4行）
+// 画像の実際の縦横サイズから行数（2行 or 4行）と1コマの正確な縦幅を自動計算
+function applySpriteAspectFromImage(img, src) {
+  const cols = 8;
+  const imgRatio = img.naturalWidth / img.naturalHeight;
+  spriteRows = imgRatio >= 2.0 ? 2 : 4;
+
+  const cellW = img.naturalWidth / cols;
+  const cellH = img.naturalHeight / spriteRows;
+  const cellAspect = cellH / cellW;
+
+  const root = document.documentElement.style;
+  root.setProperty("--char-sprite-url", `url("${src}")`);
+  root.setProperty("--char-bg-height-pct", `${spriteRows * 100}%`);
+  root.setProperty("--char-main-h", `${Math.round(112 * cellAspect)}px`);
+  root.setProperty("--char-load-h", `${Math.round(72 * cellAspect)}px`);
+  root.setProperty("--char-sm-h", `${Math.round(36 * cellAspect)}px`);
+  root.setProperty("--char-mini-h", `${Math.round(28 * cellAspect)}px`);
+}
+
+// スプライトシート画像のパス解決
 function resolveCharSpriteImage() {
   const candidatesSrc = [
     "./Chara-Stand.jpg",
+    "./Chara-Stand.jpeg",
+    "./Chara-Stand.png",
     "./watermarked_img_13340197076346550303.jpg",
     "./DEMO-stand_2.jpeg",
     "./DEMO-stand.jpeg",
-    "./DEMO-stand.jpg",
-    "./DEMO-stand.png",
   ];
 
   const tryNext = (index) => {
@@ -96,7 +116,8 @@ function resolveCharSpriteImage() {
     const src = candidatesSrc[index];
     const probe = new Image();
     probe.onload = () => {
-      document.documentElement.style.setProperty("--char-sprite-url", `url("${src}")`);
+      applySpriteAspectFromImage(probe, src);
+      setCharacterState("idle");
     };
     probe.onerror = () => tryNext(index + 1);
     probe.src = src;
@@ -105,11 +126,13 @@ function resolveCharSpriteImage() {
   tryNext(0);
 }
 
-// 8列 x 4行のスプライトシートの指定コマ（col: 0..7, row: 0..3）を適用
+// 8列 x spriteRows行 の指定コマを適用（行数が2行でも4行でも自動対応）
 function setStandFrame(el, col, row) {
   if (!el) return;
-  const xPct = (col / 7) * 100;
-  const yPct = (row / 3) * 100;
+  const safeCol = col % 8;
+  const safeRow = row % spriteRows;
+  const xPct = (safeCol / 7) * 100;
+  const yPct = spriteRows > 1 ? (safeRow / (spriteRows - 1)) * 100 : 0;
   el.style.backgroundPosition = `${xPct}% ${yPct}%`;
 }
 
@@ -141,7 +164,7 @@ function startIdleAnimation() {
   idleExprTimer = setInterval(() => {
     idx += 1;
     applyCurrent();
-  }, 400);
+  }, 420);
 }
 
 // 音声モード画面 / 文字入力モード画面 の切り替え
@@ -202,9 +225,10 @@ function setCharacterState(state, bubbleText) {
   } else if (state === "speaking") {
     avatar.classList.add("char-speaking");
     if (replyAvatar) replyAvatar.classList.add("char-speaking");
+    const talkRow = spriteRows >= 4 ? 2 : 1;
     const talkFrames = [
-      [0, 2], [1, 2], [2, 2], [3, 2],
-      [4, 2], [5, 2], [6, 2], [7, 2],
+      [0, talkRow], [1, talkRow], [2, talkRow], [3, talkRow],
+      [4, talkRow], [5, talkRow], [6, talkRow], [7, talkRow],
     ];
     let idx = 0;
     const applyTalk = () => {
@@ -216,13 +240,14 @@ function setCharacterState(state, bubbleText) {
     talkExprTimer = setInterval(() => {
       idx += 1;
       applyTalk();
-    }, 200);
+    }, 220);
     badge.textContent = "💬 お話し中";
     badge.className = "text-[10px] font-bold px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-700";
   } else if (state === "thinking") {
     avatar.classList.add("char-idle");
+    const thinkRow = spriteRows >= 4 ? 3 : 1;
     const thinkFrames = [
-      [0, 3], [1, 3], [2, 3], [3, 3],
+      [0, thinkRow], [1, thinkRow], [2, thinkRow], [3, thinkRow],
     ];
     let idx = 0;
     const applyThink = () => {
@@ -233,12 +258,12 @@ function setCharacterState(state, bubbleText) {
     talkExprTimer = setInterval(() => {
       idx += 1;
       applyThink();
-    }, 250);
+    }, 260);
     badge.textContent = "🔍 検索中";
     badge.className = "text-[10px] font-bold px-2.5 py-1 rounded-full bg-amber-100 text-amber-800";
   } else if (state === "error") {
     avatar.classList.add("char-idle");
-    setStandFrame(standSprite, 7, 3);
+    setStandFrame(standSprite, 7, spriteRows >= 4 ? 3 : 1);
     badge.textContent = "⚠️ エラー";
     badge.className = "text-[10px] font-bold px-2.5 py-1 rounded-full bg-rose-100 text-rose-700";
   } else {
