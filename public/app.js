@@ -30,7 +30,7 @@ const MODE_BADGE = {
   walk: '<span class="px-2 py-0.5 text-xs font-bold rounded bg-slate-100 text-slate-700 border border-slate-200">🚶 徒歩</span>',
 };
 
-// かわいい系・女性寄りの日本語音声を優先選択
+// かわいいロボット寄りの日本語音声を優先選択
 function pickCuteJapaneseVoice() {
   if (!("speechSynthesis" in window)) return null;
   if (cachedCuteVoice) return cachedCuteVoice;
@@ -40,9 +40,9 @@ function pickCuteJapaneseVoice() {
   if (!jaVoices.length) return null;
 
   const preferredKeywords = [
+    /nanami/i,
     /kyoko/i,
     /haruka/i,
-    /nanami/i,
     /sayaka/i,
     /mizuki/i,
     /ayumi/i,
@@ -72,13 +72,17 @@ if ("speechSynthesis" in window) {
   };
 }
 
-// 読み上げ用に語尾や句読点をかわいく整える
+// 読み上げ用に抑揚・語尾・ロボット感をかわいく整える
 function prettifySpeechText(rawText) {
   return String(rawText || "")
-    .replace(/向かうよ！/g, "行ってみようねっ！")
-    .replace(/見つかったよ！/g, "見つけたよ〜！")
-    .replace(/調べているよ！/g, "調べてみるね〜！")
+    .replace(/向かうよ！/g, "、しゅっぱーつっ！行ってみようねっ！")
+    .replace(/見つかったよ！/g, "、ピピッ♪ 見つけたよっ！")
+    .replace(/調べているよ！/g, "、クルクル検索中だロボっ！")
+    .replace(/ごめんね、/g, "うぅ〜っ、ごめんねロボ…、")
+    .replace(/([0-9０-９]+)分/g, "$1ふん")
+    .replace(/([0-9０-９]+)円/g, "$1えん")
     .replace(/。/g, "、")
+    .replace(/〜+/g, "、")
     .replace(/！+/g, "っ！")
     .trim();
 }
@@ -397,12 +401,13 @@ $("saveSettingsBtn").onclick = () => {
   syncHandsFree($("modalHandsFree").checked);
   updateSettingsSummary();
   closeSettingsModal();
-  setCharacterState("idle", "設定を更新したよ〜！いつでも話しかけてねっ！");
+  setCharacterState("idle", "設定を更新したロボっ♪ いつでも話しかけてねっ！");
+  sayShortPhrase("設定を保存したよっ♪ いつでも話しかけてねっ！");
 };
 
 resolveCharSpriteImage();
 updateSettingsSummary();
-setCharacterState("idle", "こんにちは〜！行きたい場所を話しかけてねっ！");
+setCharacterState("idle", "ピピッ♪ ぼくナビロボ！どこに行きたいか教えてねっ！");
 
 function sayShortPhrase(phrase, continueListeningAfter = false) {
   if (!("speechSynthesis" in window) || !phrase) return;
@@ -413,8 +418,8 @@ function sayShortPhrase(phrase, continueListeningAfter = false) {
   if (cuteVoice) utterance.voice = cuteVoice;
 
   utterance.lang = "ja-JP";
-  utterance.rate = 1.14;
-  utterance.pitch = 1.52;
+  utterance.rate = 1.18;
+  utterance.pitch = 1.62;
   utterance.volume = 1.0;
 
   utterance.onstart = () => {
@@ -551,7 +556,7 @@ function setListening(active) {
   $("voiceSearchBtn").textContent = active ? "⏹️ 聞き取りを止める" : "🎙️ ボタンを押して話しかける";
 
   if (active) {
-    setCharacterState("listening", "うんうんっ、どこに行きたいか教えてね〜！");
+    setCharacterState("listening", "ピロロっ♪ しっかり耳をすませてるよっ！");
     $("voiceBox").classList.remove("hidden");
     $("voiceStatus").textContent = "🎙️ 話しかけてください...";
     $("voiceText").textContent = "";
@@ -566,7 +571,7 @@ function startVoice() {
     $("voiceBox").classList.remove("hidden");
     $("voiceStatus").textContent = "未対応ブラウザです";
     $("voiceText").textContent = "Chrome や Safari をご利用ください。";
-    setCharacterState("error", "ごめんね、このブラウザだと音声認識が使えないみたい。");
+    setCharacterState("error", "うぅ〜っ、このブラウザだとお耳が使えないロボ…！");
     return;
   }
   if (isListening && recognition) {
@@ -593,14 +598,16 @@ function startVoice() {
   recognition.onerror = () => {
     setListening(false);
     $("voiceStatus").textContent = "聞き取れませんでした。もう一度話しかけてください。";
-    setCharacterState("error", "うまく聞き取れなかったよ〜。もう一回話しかけてねっ！");
+    setCharacterState("error", "ピョエッ！うまく聞き取れなかったロボ〜。もう一回言ってねっ！");
+    sayShortPhrase("うまく聞き取れなかったロボ〜、もう一回話しかけてねっ！");
   };
   recognition.onend = async () => {
     setListening(false);
     const spoken = (finalStr || $("voiceText").textContent).trim();
     if (!spoken) return;
     $("voiceStatus").textContent = "ナビロボがルートを調べているよ...";
-    setCharacterState("thinking", `「${spoken}」だねっ！ちょっと待っててね〜！`);
+    setCharacterState("thinking", `「${spoken}」だねっ♪ くるくる調べてるロボ〜！`);
+    sayShortPhrase("了解だロボっ、ちょっと待っててね〜！");
     const p = parseVoice(spoken);
     if (p.to) $("destination").value = p.to;
     if (p.useGps) await fetchGpsOrigin();
@@ -625,7 +632,7 @@ function renderAgentReply(origin, destination, preference, shouldAutoSpeak) {
   $("userQueryBubble").textContent = note ? `「${note}」` : `${origin} から ${destination} まで（${prefText}）`;
 
   if (!best) {
-    const msg = "ごめんね、その条件に合うルートが見つからなかったよ〜。別の場所を教えてねっ！";
+    const msg = "うぅ〜っ、その条件のルートが見つからなかったロボ…！別の場所を教えてねっ♪";
     $("aiReplyLead").textContent = msg;
     $("aiReplyHighlights").innerHTML = "";
     speechScript = msg;
@@ -634,9 +641,9 @@ function renderAgentReply(origin, destination, preference, shouldAutoSpeak) {
     return;
   }
 
-  const leadMsg = `${origin}から${destination}までは、ルート${best.routeId}（約${best.durationMinutes}分・${best.fareYen}円）が${prefText}よ！`;
+  const leadMsg = `ピピッ♪ ${origin}から${destination}までは、ルート${best.routeId}（約${best.durationMinutes}分・${best.fareYen}円）が${prefText}だロボっ！`;
   $("aiReplyLead").textContent = leadMsg;
-  setCharacterState("idle", `見つけたよ〜！約${best.durationMinutes}分・${best.fareYen}円で行けるよっ！`);
+  setCharacterState("idle", `見つけたよっ♪ 約${best.durationMinutes}分・${best.fareYen}円で行けるロボ！`);
 
   $("aiReplyHighlights").innerHTML = best.legs
     .map((leg, idx) => {
@@ -656,8 +663,8 @@ function renderAgentReply(origin, destination, preference, shouldAutoSpeak) {
 
   const steps = best.legs
     .map((l) => `${l.lineName}で${l.boardAt}から${l.alightAt}まで約${l.durationMinutes}分`)
-    .join("。次は");
-  speechScript = `${origin}から${destination}までは、ルート${best.routeId}、約${best.durationMinutes}分、${best.fareYen}円が${prefText}よ！${steps}で向かうよ！`;
+    .join("、つぎは");
+  speechScript = `ピピッ♪ ${origin}から${destination}までは、ルート${best.routeId}、約${best.durationMinutes}分、${best.fareYen}円が${prefText}だロボっ！${steps}で向かうよ！`;
 
   if (shouldAutoSpeak || (handsFreeEnabled && currentMode === "voice")) {
     sayShortPhrase(speechScript, handsFreeEnabled && currentMode === "voice");
@@ -724,7 +731,7 @@ $("searchForm").onsubmit = async (e) => {
   const { includeFlight, preference } = searchSettings;
   const userNote = $("userNote").value.trim();
 
-  setCharacterState("thinking", `${origin}から${destination}までのルートを調べてみるね〜！`);
+  setCharacterState("thinking", `${origin}から${destination}まで、くるくる検索中だロボっ♪`);
   $("emptyState").classList.add("hidden");
   $("errorState").classList.add("hidden");
   $("resultContainer").classList.add("hidden");
@@ -754,9 +761,9 @@ $("searchForm").onsubmit = async (e) => {
     $("loadingState").classList.add("hidden");
     $("errorState").textContent = "エラー: " + err.message;
     $("errorState").classList.remove("hidden");
-    setCharacterState("error", "ごめんね、検索でエラーが起きちゃった〜。もう一回試してみてね！");
+    setCharacterState("error", "ピョエッ！通信でトラブルが起きたロボ…！もう一回試してねっ♪");
     if (handsFreeEnabled && currentMode === "voice") {
-      sayShortPhrase("ごめんね、エラーが起きちゃった〜。もう一回話しかけてね！", true);
+      sayShortPhrase("うぅ〜っ、エラーが起きちゃったロボ〜。もう一回話しかけてねっ！", true);
     }
   } finally {
     $("submitBtn").disabled = false;
