@@ -458,6 +458,7 @@ function speakGuide() {
 
 $("speakBtn").onclick = () => (isSpeaking ? stopSpeech() : speakGuide());
 
+// 日本の住所表記に合わせて逆ジオコーディング（都道府県 + 市区町村 + 町丁目を優先）
 async function reverseGeocode(lat, lng) {
   const fetchJson = async (url) => {
     const ctrl = new AbortController();
@@ -476,46 +477,95 @@ async function reverseGeocode(lat, lng) {
   ]);
 
   const a = osm?.address || {};
-  const osmAddr = `${a.state || ""}${a.city || a.ward || a.town || a.village || ""}${a.city_district || ""}${a.suburb || ""}${a.quarter || ""}${a.neighbourhood || ""}${a.road || ""}${a.house_number || ""}`.trim();
-  const gsiTown = gsi?.results?.lv01Nm || "";
+  const pref = a.province || a.state || "";
+  const city = a.city || a.ward || a.town || a.village || "";
+  const district = a.city_district || "";
+  const town = a.suburb || a.quarter || a.neighbourhood || "";
+  const gsiTown = (gsi?.results?.lv01Nm || "").trim();
 
-  if (gsiTown && (!osmAddr || /[都道府県市区郡]$/.test(osmAddr))) {
-    return `${a.state || ""}${gsiTown}`;
+  // 国土地理院の町字名が取得できた場合は日本の正規町名として優先利用
+  if (gsiTown && (pref || city)) {
+    const base = `${pref}${city}`;
+    return gsiTown.startsWith(city) ? `${pref}${gsiTown}` : `${base}${gsiTown}`;
   }
-  return osmAddr || (gsiTown ? `${a.state || ""}${gsiTown}` : "");
+
+  const osmClean = `${pref}${city}${district}${town}`.trim();
+  return osmClean || (gsiTown ? `${pref}${gsiTown}` : "");
 }
 
+// watchPosition で複数回サンプリングし、最も精度が高い（誤差が小さい）座標を採用
 function fetchGpsOrigin() {
   return new Promise((resolve) => {
     if (!navigator.geolocation) return resolve(false);
     const st = $("gpsStatus");
     $("gpsBtn").disabled = true;
-    $("gpsBtn").textContent = "📡 取得中...";
-    st.textContent = "現在地と住所を取得中...";
+    $("gpsBtn").textContent = "📡 高精度測位中...";
+    st.textContent = "衛星・Wi-Fiから高精度な現在地を取得中...";
     st.className = "text-xs text-slate-600 mt-1";
 
-    navigator.geolocation.getCurrentPosition(
-      async (pos) => {
-        const lat = +pos.coords.latitude.toFixed(5);
-        const lng = +pos.coords.longitude.toFixed(5);
-        originCoords = [lat, lng];
-        const addr = await reverseGeocode(lat, lng);
-        $("origin").value = addr || `現在地 (${lat}, ${lng})`;
-        st.textContent = `${addr ? "住所取得完了" : "座標取得完了"}（誤差 約${Math.round(pos.coords.accuracy)}m）`;
-        st.className = "text-xs text-emerald-700 font-bold mt-1";
-        $("gpsBtn").disabled = false;
-        $("gpsBtn").textContent = "📍 現在地を使う";
-        resolve(true);
-      },
-      () => {
-        st.textContent = "現在地を取得できませんでした。位置情報許可を確認してください。";
+    let bestPos = null;
+    let settled = false;
+    let watchId = null;
+    let timerId = null;
+
+    const finalize = async () => {
+      if (settled) return;
+      settled = true;
+      if (watchId !== null) navigator.geolocation.clearWatch(watchId);
+      if (timerId !== null) clearTimeout(timerId);
+
+      if (!bestPos) {
+        st.textContent = "現在地を取得できませんでした。位置情報許可や屋外での受信を確認してください。";
         st.className = "text-xs text-rose-600 font-medium mt-1";
         $("gpsBtn").disabled = false;
         $("gpsBtn").textContent = "📍 現在地を使う";
-        resolve(false);
+        return resolve(false);
+      }
+
+      const lat = +bestPos.coords.latitude.toFixed(6);
+      const lng = +bestPos.coords.longitude.toFixed(6);
+      const acc = Math.round(bestPos.coords.accuracy);
+      originCoords = [lat, lng];
+
+      const addr = await reverseGeocode(lat, lng);
+      $("origin").value = addr || `現在地 (${lat}, ${lng})`;
+
+      if (acc > 100) {
+        st.textContent = `⚠️ 取得完了（誤差 約${acc}m・屋内等によるズレの可能性あり）`;
+        st.className = "text-xs text-amber-700 font-bold mt-1";
+      } else {
+        st.textContent = `${addr ? "高精度住所取得完了" : "高精度座標取得完了"}（誤差 約${acc}m）`;
+        st.className = "text-xs text-emerald-700 font-bold mt-1";
+      }
+
+      $("gpsBtn").disabled = false;
+      $("gpsBtn").textContent = "📍 現在地を使う";
+      resolve(true);
+    };
+
+    watchId = navigator.geolocation.watchPosition(
+      (pos) => {
+        if (!bestPos || pos.coords.accuracy < bestPos.coords.accuracy) {
+          bestPos = pos;
+          st.textContent = `測位中... 現在の精度: 誤差 約${Math.round(pos.coords.accuracy)}m`;
+        }
+        // 誤差25m以内になったら十分高精度なため即確定
+        if (pos.coords.accuracy <= 25) {
+          finalize();
+        }
       },
-      { enableHighAccuracy: true, timeout: 10000 }
+      () => {
+        if (bestPos) finalize();
+      },
+      {
+        enableHighAccuracy: true,
+        maximumAge: 0,
+        timeout: 8000,
+      }
     );
+
+    // 最大4秒間サンプリングして最良の座標で確定
+    timerId = setTimeout(finalize, 4000);
   });
 }
 
@@ -626,7 +676,6 @@ function presentStep(stepIndex, shouldSpeakNow) {
   speechScript = shortLead;
   setCharacterState("idle", bubbleMsg);
 
-  // ステップ案内中は着いた報告を聞きやすいよう連続聞き取りを連動
   if (shouldSpeakNow) {
     sayShortPhrase(speechScript, currentMode === "voice");
   }
@@ -691,7 +740,6 @@ function startVoice() {
     const spoken = (finalStr || $("voiceText").textContent).trim();
     if (!spoken) return;
 
-    // ステップ案内中に「着いたよ」「次へ」と言われた場合は次のステップへ進める
     if (stepNavActive && isArrivalReport(spoken)) {
       $("userQueryBubble").textContent = `「${spoken}」`;
       presentStep(currentStepIndex + 1, true);
@@ -700,7 +748,7 @@ function startVoice() {
 
     $("voiceStatus").textContent = "ナビロボがルートを調べているよ...";
     const helpMode = isStepHelpRequest(spoken);
-    setCharacterState("thinking", `「${spoken}」だね。まずは最初の行き方を調べるロボ♪`);
+    setCharacterState("thinking", `「${spoken}」だね。高精度な現在地から調べるロボ♪`);
     const p = parseVoice(spoken);
     if (p.to) $("destination").value = p.to;
     if (p.useGps || !p.from) {
@@ -738,7 +786,6 @@ function renderAgentReply(origin, destination, preference, shouldAutoSpeak) {
     return;
   }
 
-  // 一括案内ではなく、ステップ1から順に進める伴走ナビゲートを開始
   currentStepIndex = 0;
   stepNavActive = true;
   if (currentMode === "voice") {
