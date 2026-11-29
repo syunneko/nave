@@ -80,13 +80,15 @@ function prettifySpeechText(rawText) {
     .trim();
 }
 
-// スプライトシート画像のパス解決（4列×4行）
+// スプライトシート画像のパス解決（8列×4行）
 function resolveCharSpriteImage() {
   const candidatesSrc = [
     "./DEMO-stand_2.jpeg",
+    "./DEMO-stand_2.jpg",
+    "./DEMO-stand_2.png",
     "./DEMO-stand.jpeg",
     "./DEMO-stand.jpg",
-    "./DEMO-stand.png",
+    "./DEMO-stand.png"
   ];
 
   const tryNext = (index) => {
@@ -103,16 +105,12 @@ function resolveCharSpriteImage() {
   tryNext(0);
 }
 
-// 4列 x 4行の縦横間隔・余白ズレを吸収してコマ位置を適用（col: 0..3, row: 0..3）
+// 8列 x 4行のスプライトシートの指定コマ（col: 0..7, row: 0..3）を適用
 function setStandFrame(el, col, row) {
   if (!el) return;
-  const colOffsets = [0, -0.4, -0.8, -1.2];
-  const rowOffsets = [0, 0.5, 1.1, 1.6];
-
-  const baseX = (col / 3) * 100;
-  const baseY = (row / 3) * 100;
-  const xPct = Math.max(0, Math.min(100, baseX + (colOffsets[col] || 0)));
-  const yPct = Math.max(0, Math.min(100, baseY + (rowOffsets[row] || 0)));
+  // 8分割（0〜7）、4分割（0〜3）の正確なパーセンテージ計算
+  const xPct = (col / 7) * 100;
+  const yPct = (row / 3) * 100;
   el.style.backgroundPosition = `${xPct}% ${yPct}%`;
 }
 
@@ -123,16 +121,14 @@ function stopExprLoops() {
   talkExprTimer = null;
 }
 
-// 待機中のコマ送りアニメーション（立ち → 少し動き → 手を挙げる → ニコッと挨拶）
+// 待機中のコマ送りアニメーション（1行目の0〜7コマをゆっくり循環、瞬き・呼吸感）
 function startIdleAnimation() {
   stopExprLoops();
   const standSprite = $("standSprite");
   const replySprite = $("replyStandSprite");
   const frames = [
-    [0, 0],
-    [1, 0],
-    [3, 0],
-    [0, 1],
+    [0, 0], [1, 0], [2, 0], [3, 0], 
+    [4, 0], [5, 0], [6, 0], [7, 0]
   ];
   let idx = 0;
 
@@ -146,7 +142,7 @@ function startIdleAnimation() {
   idleExprTimer = setInterval(() => {
     idx += 1;
     applyCurrent();
-  }, 900);
+  }, 400); // すこし早めのテンポ
 }
 
 // 音声モード画面 / 文字入力モード画面 の切り替え
@@ -188,9 +184,10 @@ function setCharacterState(state, bubbleText) {
 
   if (state === "listening") {
     avatar.classList.add("char-listening");
+    // 2行目の聞き取り状態（例: 8〜15番のコマ、またはそのうち動きが大きいコマをループ）
     const listenFrames = [
-      [2, 1],
-      [3, 1],
+      [0, 1], [1, 1], [2, 1], [3, 1],
+      [4, 1], [5, 1], [6, 1], [7, 1]
     ];
     let idx = 0;
     const applyListen = () => {
@@ -201,17 +198,16 @@ function setCharacterState(state, bubbleText) {
     talkExprTimer = setInterval(() => {
       idx += 1;
       applyListen();
-    }, 450);
+    }, 300);
     badge.textContent = "👂 聞き取り中";
     badge.className = "text-[10px] font-bold px-2.5 py-1 rounded-full bg-indigo-100 text-indigo-700";
   } else if (state === "speaking") {
     avatar.classList.add("char-speaking");
     if (replyAvatar) replyAvatar.classList.add("char-speaking");
+    // 3行目のお話し中ポーズ（16〜23コマ、口にあたる光の動きや体を少し動かしてアピール）
     const talkFrames = [
-      [0, 1],
-      [1, 1],
-      [2, 1],
-      [2, 3],
+      [0, 2], [1, 2], [2, 2], [3, 2],
+      [4, 2], [5, 2], [6, 2], [7, 2]
     ];
     let idx = 0;
     const applyTalk = () => {
@@ -223,17 +219,31 @@ function setCharacterState(state, bubbleText) {
     talkExprTimer = setInterval(() => {
       idx += 1;
       applyTalk();
-    }, 280);
+    }, 200); // よく動く
     badge.textContent = "💬 お話し中";
     badge.className = "text-[10px] font-bold px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-700";
   } else if (state === "thinking") {
     avatar.classList.add("char-idle");
-    setStandFrame(standSprite, 2, 2);
+    // 4行目の検索・ロード・ぐるぐる表示（24〜25コマ付近）
+    const thinkFrames = [
+      [0, 3], [1, 3], [2, 3], [3, 3]
+    ];
+    let idx = 0;
+    const applyThink = () => {
+      const [col, row] = thinkFrames[idx % thinkFrames.length];
+      setStandFrame(standSprite, col, row);
+    };
+    applyThink();
+    talkExprTimer = setInterval(() => {
+      idx += 1;
+      applyThink();
+    }, 250);
     badge.textContent = "🔍 検索中";
     badge.className = "text-[10px] font-bold px-2.5 py-1 rounded-full bg-amber-100 text-amber-800";
   } else if (state === "error") {
     avatar.classList.add("char-idle");
-    setStandFrame(standSprite, 0, 2);
+    // 4行目の終わりにある赤っぽい「エラー」状態
+    setStandFrame(standSprite, 7, 3);
     badge.textContent = "⚠️ エラー";
     badge.className = "text-[10px] font-bold px-2.5 py-1 rounded-full bg-rose-100 text-rose-700";
   } else {
