@@ -18,6 +18,10 @@ let activeSpriteUrl = "./DEMO-stand_2.png";
 const spriteCols = 8;
 const spriteRows = 4;
 
+// ステップ伴走ナビゲーション用状態
+let stepNavActive = false;
+let currentStepIndex = 0;
+
 let searchSettings = {
   includeFlight: true,
   preference: "shortest",
@@ -354,8 +358,10 @@ function setCharacterState(state, bubbleText) {
     avatar.classList.add("char-idle");
     if (replyAvatar) replyAvatar.classList.add("char-idle");
     startIdleAnimation();
-    badge.textContent = "待機中";
-    badge.className = "text-[10px] font-bold px-2.5 py-1 rounded-full bg-sky-100 text-sky-700";
+    badge.textContent = stepNavActive ? `🧭 ステップ${currentStepIndex + 1}` : "待機中";
+    badge.className = stepNavActive
+      ? "text-[10px] font-bold px-2.5 py-1 rounded-full bg-indigo-100 text-indigo-800"
+      : "text-[10px] font-bold px-2.5 py-1 rounded-full bg-sky-100 text-sky-700";
   }
 
   if (bubbleText) {
@@ -407,7 +413,7 @@ $("saveSettingsBtn").onclick = () => {
 
 resolveCharSpriteImage();
 updateSettingsSummary();
-setCharacterState("idle", "ピピッ♪ ぼくナビロボ！行きたい場所を教えてね。");
+setCharacterState("idle", "ピピッ♪ ぼくナビロボ！「東京駅に行くのを手伝って」みたいに話しかけてね！");
 
 function sayShortPhrase(phrase, continueListeningAfter = false) {
   if (!("speechSynthesis" in window) || !phrase) return;
@@ -447,7 +453,7 @@ function stopSpeech() {
 
 function speakGuide() {
   if (!speechScript) return;
-  sayShortPhrase(speechScript, handsFreeEnabled);
+  sayShortPhrase(speechScript, handsFreeEnabled || stepNavActive);
 }
 
 $("speakBtn").onclick = () => (isSpeaking ? stopSpeech() : speakGuide());
@@ -524,20 +530,30 @@ $("swapBtn").onclick = () => {
   $("gpsStatus").classList.add("hidden");
 };
 
+// 「着いたよ」「次へ」などの到着報告かどうかを判定
+function isArrivalReport(text) {
+  return /(着いた|ついた|到着|着きました|つきました|次へ|次の|おわった|終わった|着いたよ|ついたよ)/.test(text);
+}
+
+// 「〜に行くのを手伝って」などの伴走ナビゲーション要求かどうかを判定
+function isStepHelpRequest(text) {
+  return /(手伝って|案内して|ナビして|教えて|一緒に|連れてって|連れて行って)/.test(text);
+}
+
 function parseVoice(text) {
   const s = text.replace(/[？?！!。、]/g, " ").trim();
-  let useGps = /(今いるところ|いまいるところ|現在地|ここから|今いる場所)/.test(s);
+  let useGps = /(今いるところ|いまいるところ|現在地|ここから|今いる場所|ここ)/.test(s);
   let from = "";
   let to = "";
 
-  const m = s.match(/(.+?)から\s*(.+?)(?:まで|へ|に|にいく|に行く|に行きたい|への|の最短|の最安|のルート|ルート|経路|行き方|$)/);
+  const m = s.match(/(.+?)から\s*(.+?)(?:まで|へ|に|にいく|に行く|に行きたい|への|の最短|の最安|のルート|ルート|経路|行き方|に行くのを|にいくのを|を手伝って|$)/);
   if (m) {
     if (/(今いるところ|いまいるところ|現在地|ここ|今いる場所)/.test(m[1])) useGps = true;
     else from = m[1].trim();
-    to = m[2].trim();
+    to = m[2].replace(/(?:に行くのを|にいくのを|を手伝って|案内して).*/, "").trim();
   } else {
     const m2 = s.match(/(.+?)(?:まで|へ|に|にいく|に行く|に行きたい|への|の最短|の最安|のルート|ルート|経路|行き方)/);
-    if (m2) to = m2[1].replace(/^(今いるところ|いまいるところ|現在地|ここ)\s*/, "").trim();
+    if (m2) to = m2[1].replace(/^(今いるところ|いまいるところ|現在地|ここ)\s*/, "").replace(/(?:に行くのを|にいくのを|を手伝って|案内して).*/, "").trim();
   }
 
   if (/(安い|安く|最安|節約|一番安い)/.test(s)) searchSettings.preference = "cheapest";
@@ -550,13 +566,83 @@ function parseVoice(text) {
   return { useGps, from, to };
 }
 
+function getActiveRoute() {
+  return candidates.find((c) => c.routeId === selectedId) || candidates.find((c) => c.routeId === bestId) || candidates[0] || null;
+}
+
+// 現在のステップ（stepIndex）の案内文と画面表示を更新
+function presentStep(stepIndex, shouldSpeakNow) {
+  const route = getActiveRoute();
+  if (!route || !route.legs || !route.legs.length) return false;
+
+  const legs = route.legs;
+  if (stepIndex >= legs.length) {
+    stepNavActive = false;
+    const goalMsg = `ピピッ♪ おつかれさま！${$("destination").value.trim() || "目的地"}に到着だロボ♪ ゴールおめでとう！`;
+    $("aiReplyLead").textContent = goalMsg;
+    $("aiReplyHighlights").innerHTML = `
+      <div class="bg-emerald-50 border border-emerald-200 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm font-bold text-emerald-900">
+        🎉 全ステップ完了！目的地に着いたよっ♪
+      </div>
+    `;
+    speechScript = goalMsg;
+    setCharacterState("idle", `到着おめでとうロボ♪ おつかれさまっ！`);
+    if (shouldSpeakNow) sayShortPhrase(speechScript, false);
+    return true;
+  }
+
+  stepNavActive = true;
+  currentStepIndex = stepIndex;
+  const leg = legs[stepIndex];
+  const total = legs.length;
+  const isFirst = stepIndex === 0;
+  const isLast = stepIndex === total - 1;
+
+  const shortLead = isFirst
+    ? `まずはステップ1（全${total}回）だロボ！${leg.lineName}で、${leg.boardAt}から${leg.alightAt}まで（約${leg.durationMinutes}分）向かおう。${leg.alightAt}に着いたら教えてね。`
+    : `つぎはステップ${stepIndex + 1}（全${total}回）だロボ！${leg.lineName}で、${leg.boardAt}から${leg.alightAt}まで（約${leg.durationMinutes}分）行くよ。${leg.alightAt}に着いたら教えてね。`;
+
+  const bubbleMsg = isFirst
+    ? `まずは「${leg.alightAt}」まで行こう♪ 着いたら教えてね！`
+    : `次は「${leg.alightAt}」まで♪ 着いたら教えてね！`;
+
+  $("aiReplyLead").textContent = shortLead;
+  $("aiReplyHighlights").innerHTML = `
+    <div class="bg-white border-2 border-indigo-200 rounded-2xl p-3 text-xs sm:text-sm text-slate-800 space-y-1.5">
+      <div class="flex items-center justify-between">
+        <span class="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 font-extrabold text-[11px]">
+          ステップ ${stepIndex + 1} / ${total}${isLast ? "（最終区間）" : ""}
+        </span>
+        <span class="text-xs font-bold text-slate-500">約${leg.durationMinutes}分</span>
+      </div>
+      <p class="font-extrabold text-slate-900 text-sm">${leg.lineName}</p>
+      <p><span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-900 font-bold text-[11px] mr-1.5">行く・乗る</span>${leg.boardAt}</p>
+      <p><span class="px-1.5 py-0.5 rounded bg-sky-100 text-sky-900 font-bold text-[11px] mr-1.5">ここまで</span>${leg.alightAt}</p>
+      ${leg.note ? `<p class="text-xs text-slate-600">💡 ${leg.note}</p>` : ""}
+      <p class="text-xs font-bold text-indigo-700 pt-1">🗣️ 着いたら「着いたよ」と話しかけてね！</p>
+    </div>
+  `;
+
+  speechScript = shortLead;
+  setCharacterState("idle", bubbleMsg);
+
+  // ステップ案内中は着いた報告を聞きやすいよう連続聞き取りを連動
+  if (shouldSpeakNow) {
+    sayShortPhrase(speechScript, currentMode === "voice");
+  }
+  return true;
+}
+
 function setListening(active) {
   isListening = active;
   $("voiceSearchBtn").classList.toggle("mic-listening", active);
   $("voiceSearchBtn").textContent = active ? "⏹️ 聞き取りを止める" : "🎙️ ボタンを押して話しかける";
 
   if (active) {
-    setCharacterState("listening", "ピロロ♪ しっかり聞いているよ。");
+    const promptBubble = stepNavActive
+      ? `「${getActiveRoute()?.legs?.[currentStepIndex]?.alightAt || "次の場所"}」に着いたら教えてね♪`
+      : "ピロロ♪ しっかり聞いているよ。";
+    setCharacterState("listening", promptBubble);
     $("voiceBox").classList.remove("hidden");
     $("voiceStatus").textContent = "🎙️ 話しかけてください...";
     $("voiceText").textContent = "";
@@ -604,16 +690,28 @@ function startVoice() {
     setListening(false);
     const spoken = (finalStr || $("voiceText").textContent).trim();
     if (!spoken) return;
+
+    // ステップ案内中に「着いたよ」「次へ」と言われた場合は次のステップへ進める
+    if (stepNavActive && isArrivalReport(spoken)) {
+      $("userQueryBubble").textContent = `「${spoken}」`;
+      presentStep(currentStepIndex + 1, true);
+      return;
+    }
+
     $("voiceStatus").textContent = "ナビロボがルートを調べているよ...";
-    setCharacterState("thinking", `「${spoken}」だね。いま調べているロボ♪`);
+    const helpMode = isStepHelpRequest(spoken);
+    setCharacterState("thinking", `「${spoken}」だね。まずは最初の行き方を調べるロボ♪`);
     const p = parseVoice(spoken);
     if (p.to) $("destination").value = p.to;
-    if (p.useGps) await fetchGpsOrigin();
-    else if (p.from) {
+    if (p.useGps || !p.from) {
+      await fetchGpsOrigin();
+    } else if (p.from) {
       $("origin").value = p.from;
       originCoords = null;
     }
     $("userNote").value = spoken;
+    stepNavActive = helpMode || true;
+    currentStepIndex = 0;
     autoSpeak = true;
     $("searchForm").requestSubmit();
   };
@@ -630,6 +728,7 @@ function renderAgentReply(origin, destination, preference, shouldAutoSpeak) {
   $("userQueryBubble").textContent = note ? `「${note}」` : `${origin} から ${destination} まで（${prefText}）`;
 
   if (!best) {
+    stepNavActive = false;
     const msg = "ごめんねロボ、その条件のルートが見つからなかったよ。別の場所を教えてね。";
     $("aiReplyLead").textContent = msg;
     $("aiReplyHighlights").innerHTML = "";
@@ -639,34 +738,13 @@ function renderAgentReply(origin, destination, preference, shouldAutoSpeak) {
     return;
   }
 
-  const leadMsg = `ピピッ♪ ${origin}から${destination}までは、ルート${best.routeId}、約${best.durationMinutes}分、${best.fareYen}円が${prefText}だロボ。`;
-  $("aiReplyLead").textContent = leadMsg;
-  setCharacterState("idle", `見つけたよ♪ 約${best.durationMinutes}分、${best.fareYen}円で行けるロボ。`);
-
-  $("aiReplyHighlights").innerHTML = best.legs
-    .map((leg, idx) => {
-      const tag = idx === 0 ? "乗車" : idx === best.legs.length - 1 ? "到着" : "乗換";
-      return `
-        <div class="bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs sm:text-sm text-slate-800 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
-          <div>
-            <span class="font-bold text-sky-700 mr-1">[${tag}]</span>
-            <span class="font-bold text-slate-900">${leg.lineName}</span>
-            <span class="text-slate-600">：${leg.boardAt} → ${leg.alightAt}</span>
-          </div>
-          <span class="text-xs font-semibold text-slate-500 shrink-0">約${leg.durationMinutes}分</span>
-        </div>
-      `;
-    })
-    .join("");
-
-  const steps = best.legs
-    .map((l) => `${l.lineName}で、${l.boardAt}から${l.alightAt}まで、約${l.durationMinutes}分`)
-    .join("。つぎに、");
-  speechScript = `ピピッ♪ ${origin}から${destination}までは、ルート${best.routeId}、約${best.durationMinutes}分、${best.fareYen}円が${prefText}だロボ。案内するよ。${steps}で向かうよ！`;
-
-  if (shouldAutoSpeak || (handsFreeEnabled && currentMode === "voice")) {
-    sayShortPhrase(speechScript, handsFreeEnabled && currentMode === "voice");
+  // 一括案内ではなく、ステップ1から順に進める伴走ナビゲートを開始
+  currentStepIndex = 0;
+  stepNavActive = true;
+  if (currentMode === "voice") {
+    syncHandsFree(true);
   }
+  presentStep(0, shouldAutoSpeak || currentMode === "voice");
 }
 
 function renderCards() {
@@ -676,10 +754,11 @@ function renderCards() {
       const isSel = r.routeId === selectedId;
       const legs = r.legs
         .map(
-          (l) => `
+          (l, idx) => `
           <div class="relative pl-4 pb-3 last:pb-0 border-l-2 ${isSel ? "border-sky-400" : "border-slate-200"}">
             <span class="absolute -left-[7px] top-1.5 w-3 h-3 rounded-full border-2 border-white ${isSel ? "bg-sky-500" : "bg-slate-400"}"></span>
             <div class="flex flex-wrap items-center gap-1.5 mb-1">
+              <span class="text-[11px] font-extrabold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200">ステップ${idx + 1}</span>
               ${MODE_BADGE[l.mode] || MODE_BADGE.walk}
               <span class="text-sm font-bold text-slate-900">${l.lineName}</span>
               <span class="text-xs text-slate-500">(${l.durationMinutes}分)</span>
@@ -716,6 +795,9 @@ function renderCards() {
 window.selectRoute = (id) => {
   selectedId = id;
   renderCards();
+  if (stepNavActive) {
+    presentStep(0, true);
+  }
 };
 
 $("searchForm").onsubmit = async (e) => {
@@ -729,7 +811,12 @@ $("searchForm").onsubmit = async (e) => {
   const { includeFlight, preference } = searchSettings;
   const userNote = $("userNote").value.trim();
 
-  setCharacterState("thinking", `${origin}から${destination}まで、調べているよ♪`);
+  if (stepNavActive && candidates.length && isArrivalReport(userNote)) {
+    presentStep(currentStepIndex + 1, true);
+    return;
+  }
+
+  setCharacterState("thinking", `${origin}から${destination}まで、最初のステップを調べているよ♪`);
   $("emptyState").classList.add("hidden");
   $("errorState").classList.add("hidden");
   $("resultContainer").classList.add("hidden");
