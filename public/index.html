@@ -10,7 +10,7 @@
 <body class="text-slate-800 min-h-screen font-sans antialiased">
 
   <header class="bg-white/95 backdrop-blur border-b border-slate-200 sticky top-0 z-20">
-    <div class="max-w-5xl mx-auto px-4 py-2.5 flex items-center justify-between gap-2">
+    <div class="max-w-5xl mx-auto px-4 py-2 flex items-center justify-between gap-2">
       <div class="flex items-center gap-2 min-w-0">
         <div class="stand-mini shrink-0" aria-hidden="true"></div>
         <h1 class="text-base font-extrabold text-slate-900 truncate">Transit AI</h1>
@@ -22,7 +22,7 @@
     </div>
 
     <!-- モード切替タブ（音声画面 / 入力画面） -->
-    <div class="max-w-5xl mx-auto px-4 pb-2.5">
+    <div class="max-w-5xl mx-auto px-4 pb-2">
       <div class="grid grid-cols-2 gap-1.5 bg-slate-100 p-1 rounded-2xl">
         <button type="button" id="tabVoiceBtn" class="py-2 rounded-xl text-xs sm:text-sm font-extrabold bg-white text-indigo-700 shadow-xs transition">
           🎙️ 音声で話す
@@ -34,40 +34,43 @@
     </div>
   </header>
 
-  <main class="max-w-5xl mx-auto px-3 sm:px-5 py-4 sm:py-7 grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+  <main class="max-w-5xl mx-auto px-3 sm:px-5 py-3 sm:py-7 grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
     <!-- 左カラム：音声モード画面 / 入力モード画面 -->
     <section class="lg:col-span-5 lg:sticky lg:top-28">
 
-      <!-- ① 音声モード専用画面 -->
-      <div id="voiceScreen" class="bg-gradient-to-b from-sky-50 via-white to-indigo-50/70 border border-sky-200 rounded-3xl p-5 sm:p-6 shadow-sm text-center space-y-4">
-        <div class="flex items-center justify-between text-[11px]">
-          <span id="settingsSummaryVoice" class="font-bold text-slate-600 bg-white/90 border border-slate-200 px-2.5 py-1 rounded-full">✈️ 使う ／ ⚡ 一番早い</span>
-          <span id="charStateBadge" class="font-bold px-2.5 py-1 rounded-full bg-sky-100 text-sky-700">待機中</span>
+      <!-- ① 音声モード専用画面（キャラを前面に大きくアピール） -->
+      <div id="voiceScreen" class="relative overflow-hidden bg-gradient-to-b from-sky-100/90 via-indigo-50/60 to-white border border-sky-200/90 rounded-3xl px-4 pt-4 pb-5 sm:p-6 shadow-md text-center space-y-3 sm:space-y-4">
+        <div class="flex items-center justify-between text-[11px] relative z-10">
+          <span id="settingsSummaryVoice" class="font-bold text-slate-700 bg-white/90 border border-slate-200 px-2.5 py-1 rounded-full shadow-2xs">✈️ 使う ／ ⚡ 一番早い</span>
+          <span id="charStateBadge" class="font-bold px-3 py-1 rounded-full bg-sky-100 text-sky-700 shadow-2xs">待機中</span>
         </div>
 
-        <!-- キャラクター表示エリア -->
-        <div class="relative w-full h-48 flex items-center justify-center">
-          <div id="avatarWrap" class="flex items-center justify-center char-idle">
+        <!-- キャラクター大型ステージ（タップでも音声開始） -->
+        <div onclick="document.getElementById('voiceSearchBtn').click()" role="button" tabindex="0" aria-label="ナビロボに話しかける" class="relative w-full h-60 sm:h-56 flex items-center justify-center cursor-pointer select-none">
+          <div class="char-stage-glow" aria-hidden="true"></div>
+          <div id="avatarWrap" class="relative z-10 flex items-center justify-center char-idle">
             <div id="standSprite" class="stand-sprite"></div>
           </div>
+          <span class="absolute bottom-1 right-2 z-10 text-[10px] font-bold text-indigo-600/80 bg-white/80 px-2 py-0.5 rounded-full border border-indigo-100">タップでも話せるよ！</span>
         </div>
 
-        <div class="bg-white border border-sky-100 rounded-2xl p-3.5 shadow-2xs">
-          <p id="charBubble" class="text-sm sm:text-base font-bold text-slate-800 leading-relaxed">
+        <!-- キャラクターセリフ吹き出し -->
+        <div class="relative z-10 bg-white/95 border-2 border-sky-200 rounded-2xl px-4 py-3 sm:p-3.5 shadow-xs">
+          <p id="charBubble" class="text-base sm:text-base font-extrabold text-slate-800 leading-relaxed">
             こんにちは〜！行きたい場所を話しかけてねっ！
           </p>
         </div>
 
-        <div id="voiceBox" class="hidden bg-sky-50 border border-sky-200 rounded-2xl px-3.5 py-2.5 text-left text-xs">
+        <div id="voiceBox" class="hidden relative z-10 bg-sky-50 border border-sky-200 rounded-2xl px-3.5 py-2.5 text-left text-xs">
           <span id="voiceStatus" class="font-bold text-sky-700 block mb-0.5"></span>
           <p id="voiceText" class="font-bold text-slate-900 text-sm"></p>
         </div>
 
-        <button type="button" id="voiceSearchBtn" class="w-full py-4 rounded-2xl bg-gradient-to-r from-indigo-600 to-sky-600 hover:from-indigo-700 hover:to-sky-700 text-white text-base font-extrabold shadow-md transition">
+        <button type="button" id="voiceSearchBtn" class="relative z-10 w-full py-4 sm:py-4 rounded-2xl bg-gradient-to-r from-indigo-600 via-blue-600 to-sky-500 hover:from-indigo-700 hover:to-sky-600 active:scale-[0.99] text-white text-base sm:text-base font-extrabold shadow-lg shadow-indigo-500/25 transition">
           🎙️ ボタンを押して話しかける
         </button>
 
-        <div class="pt-1 flex items-center justify-center">
+        <div class="relative z-10 pt-0.5 flex items-center justify-center">
           <label class="inline-flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">
             <input type="checkbox" id="handsFreeToggle" class="w-4 h-4 rounded border-slate-300 text-indigo-600" />
             <span>🔁 連続会話モード（読み上げ後に自動で聞く）</span>
@@ -122,7 +125,7 @@
 
     <!-- 右カラム：検索結果・案内 -->
     <section id="resultsSection" class="lg:col-span-7 space-y-4">
-      <div id="emptyState" class="bg-white border border-dashed border-slate-300 rounded-3xl p-6 text-center space-y-1.5">
+      <div id="emptyState" class="hidden lg:block bg-white border border-dashed border-slate-300 rounded-3xl p-6 text-center space-y-1.5">
         <p class="text-slate-700 font-bold text-xs sm:text-sm">話しかけるか入力して検索すると、ここにルートが表示されるよ！</p>
         <p class="text-slate-500 text-[11px]">例：「今いるところから東京駅まで一番早いルートは？」</p>
       </div>

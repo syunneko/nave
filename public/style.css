@@ -42,18 +42,18 @@ body {
     transform: translateY(0px);
   }
   50% {
-    transform: translateY(-6px);
+    transform: translateY(-7px);
   }
 }
 
 @keyframes charGlow {
   0%, 100% {
-    filter: drop-shadow(0 0 4px rgba(14, 165, 233, 0.45));
+    filter: drop-shadow(0 6px 12px rgba(14, 165, 233, 0.45));
     transform: scale(1);
   }
   50% {
-    filter: drop-shadow(0 0 16px rgba(79, 70, 229, 0.85));
-    transform: scale(1.04);
+    filter: drop-shadow(0 8px 22px rgba(79, 70, 229, 0.85));
+    transform: scale(1.05);
   }
 }
 
@@ -62,7 +62,7 @@ body {
     transform: translateY(0px) scale(1);
   }
   30% {
-    transform: translateY(-5px) scale(1.03);
+    transform: translateY(-6px) scale(1.04);
   }
   60% {
     transform: translateY(-1px) scale(0.99);
@@ -71,6 +71,7 @@ body {
 
 .char-idle {
   animation: charFloat 2.4s ease-in-out infinite;
+  filter: drop-shadow(0 10px 14px rgba(15, 23, 42, 0.14));
 }
 
 .char-listening {
@@ -79,6 +80,17 @@ body {
 
 .char-speaking {
   animation: charTalk 0.55s ease-in-out infinite;
+  filter: drop-shadow(0 10px 16px rgba(14, 165, 233, 0.28));
+}
+
+/* キャラ背後のスポットライト演出 */
+.char-stage-glow {
+  position: absolute;
+  width: 220px;
+  height: 220px;
+  border-radius: 9999px;
+  background: radial-gradient(circle, rgba(125, 211, 252, 0.5) 0%, rgba(165, 180, 252, 0.25) 48%, rgba(255, 255, 255, 0) 72%);
+  pointer-events: none;
 }
 
 /* DEMO-stand_2.png 8列×4行 スプライト（黒背景透過） */
@@ -93,23 +105,31 @@ body {
   background-color: transparent;
 }
 
+/* スマホでは大きく前面にアピール、PCでも存在感あるサイズ */
 .stand-sprite {
-  width: 120px;
-  height: 124px;
+  width: 210px;
+  height: 216px;
+}
+
+@media (min-width: 640px) {
+  .stand-sprite {
+    width: 184px;
+    height: 190px;
+  }
 }
 
 .stand-loading {
-  width: 84px;
-  height: 88px;
+  width: 96px;
+  height: 100px;
   animation: charFloat 0.9s ease-in-out infinite;
 }
 
 .stand-sm {
-  width: 42px;
-  height: 44px;
+  width: 46px;
+  height: 48px;
 }
 
 .stand-mini {
-  width: 34px;
-  height: 36px;
+  width: 36px;
+  height: 38px;
 }
