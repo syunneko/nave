@@ -81,12 +81,12 @@ body {
   animation: charTalk 0.55s ease-in-out infinite;
 }
 
-/* DEMO-stand_2.jpg 8列×4行 スプライト（黒背景透過） */
+/* DEMO-stand_2.png 8列×4行 スプライト（黒背景透過） */
 .stand-sprite,
 .stand-loading,
 .stand-sm,
 .stand-mini {
-  background-image: url("./DEMO-stand_2.jpg");
+  background-image: url("./DEMO-stand_2.png");
   background-size: 800% 540%;
   background-position: 0% 3.5%;
   background-repeat: no-repeat;

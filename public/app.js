@@ -14,7 +14,7 @@ let currentMode = "voice"; // "voice" | "input"
 let idleExprTimer = null;
 let talkExprTimer = null;
 let cachedCuteVoice = null;
-let activeSpriteUrl = "./DEMO-stand_2.jpg";
+let activeSpriteUrl = "./DEMO-stand_2.png";
 const spriteCols = 8;
 const spriteRows = 4;
 
@@ -176,14 +176,15 @@ function applySpriteUrlToAll(src) {
   });
 }
 
-// スプライトシート画像のパス解決（DEMO-stand_2.jpg 優先 + 黒背景透過）
+// スプライトシート画像のパス解決（DEMO-stand_2.png 優先 + 黒背景透過）
 function resolveCharSpriteImage() {
   const candidatesSrc = [
+    "./DEMO-stand_2.png",
     "./DEMO-stand_2.jpg",
     "./DEMO-stand_2.jpeg",
-    "./DEMO-stand_2.png",
+    "./Chara-Stand.png",
     "./Chara-Stand.jpg",
-    "./DEMO-stand.jpeg",
+    "./DEMO-stand.png",
     "./DEMO-stand.jpg",
   ];
 
