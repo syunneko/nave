@@ -81,7 +81,7 @@ body {
   animation: charTalk 0.55s ease-in-out infinite;
 }
 
-/* DEMO-stand_2.jpg 8列×4行 スプライト（正方形の黒枠内でキャラを縦長に補正） */
+/* DEMO-stand_2.jpg 8列×4行 スプライト（黒背景透過） */
 .stand-sprite,
 .stand-loading,
 .stand-sm,
@@ -90,8 +90,7 @@ body {
   background-size: 800% 540%;
   background-position: 0% 3.5%;
   background-repeat: no-repeat;
-  background-color: #090d16;
-  border-radius: 16px;
+  background-color: transparent;
 }
 
 .stand-sprite {
@@ -108,11 +107,9 @@ body {
 .stand-sm {
   width: 42px;
   height: 44px;
-  border-radius: 10px;
 }
 
 .stand-mini {
   width: 34px;
   height: 36px;
-  border-radius: 8px;
 }

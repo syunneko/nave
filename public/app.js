@@ -83,7 +83,90 @@ function prettifySpeechText(rawText) {
     .trim();
 }
 
-// 全スプライト要素へ読み込んだ画像を反映（縦率 540% でキャラのつぶれを解消）
+// 黒背景のみを透過した PNG データURL を生成（キャラ内部の濃い紺色は残す）
+function createTransparentSpriteDataUrl(img) {
+  try {
+    const w = img.naturalWidth;
+    const h = img.naturalHeight;
+    const canvas = document.createElement("canvas");
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    ctx.drawImage(img, 0, 0);
+
+    const imageData = ctx.getImageData(0, 0, w, h);
+    const data = imageData.data;
+
+    // 外周（背景）から連結している黒ピクセルのみをフラッドフィルで透明化
+    const visited = new Uint8Array(w * h);
+    const stack = [];
+
+    const isBlackBg = (idx) => {
+      const p = idx * 4;
+      const r = data[p];
+      const g = data[p + 1];
+      const b = data[p + 2];
+      return r < 38 && g < 38 && b < 42;
+    };
+
+    const pushIfBg = (x, y) => {
+      if (x < 0 || x >= w || y < 0 || y >= h) return;
+      const idx = y * w + x;
+      if (visited[idx]) return;
+      visited[idx] = 1;
+      if (isBlackBg(idx)) stack.push(idx);
+    };
+
+    for (let x = 0; x < w; x++) {
+      pushIfBg(x, 0);
+      pushIfBg(x, h - 1);
+    }
+    for (let y = 0; y < h; y++) {
+      pushIfBg(0, y);
+      pushIfBg(w - 1, y);
+    }
+
+    while (stack.length > 0) {
+      const idx = stack.pop();
+      data[idx * 4 + 3] = 0;
+      const x = idx % w;
+      const y = (idx - x) / w;
+      pushIfBg(x + 1, y);
+      pushIfBg(x - 1, y);
+      pushIfBg(x, y + 1);
+      pushIfBg(x, y - 1);
+    }
+
+    // 輪郭の黒フリンジ（アンチエイリアス境界）を滑らかにフェード
+    for (let y = 1; y < h - 1; y++) {
+      for (let x = 1; x < w - 1; x++) {
+        const idx = y * w + x;
+        const p = idx * 4;
+        if (data[p + 3] === 0) continue;
+
+        const hasTransparentNeighbor =
+          data[(idx - 1) * 4 + 3] === 0 ||
+          data[(idx + 1) * 4 + 3] === 0 ||
+          data[(idx - w) * 4 + 3] === 0 ||
+          data[(idx + w) * 4 + 3] === 0;
+
+        if (hasTransparentNeighbor) {
+          const maxCh = Math.max(data[p], data[p + 1], data[p + 2]);
+          if (maxCh < 75) {
+            data[p + 3] = Math.round((maxCh / 75) * 180);
+          }
+        }
+      }
+    }
+
+    ctx.putImageData(imageData, 0, 0);
+    return canvas.toDataURL("image/png");
+  } catch {
+    return null;
+  }
+}
+
+// 全スプライト要素へ読み込んだ画像を反映
 function applySpriteUrlToAll(src) {
   activeSpriteUrl = src;
   document.querySelectorAll(".stand-sprite, .stand-loading, .stand-sm, .stand-mini").forEach((el) => {
@@ -93,7 +176,7 @@ function applySpriteUrlToAll(src) {
   });
 }
 
-// スプライトシート画像のパス解決（DEMO-stand_2.jpg 優先）
+// スプライトシート画像のパス解決（DEMO-stand_2.jpg 優先 + 黒背景透過）
 function resolveCharSpriteImage() {
   const candidatesSrc = [
     "./DEMO-stand_2.jpg",
@@ -109,7 +192,8 @@ function resolveCharSpriteImage() {
     const src = candidatesSrc[index];
     const probe = new Image();
     probe.onload = () => {
-      applySpriteUrlToAll(src);
+      const transparentUrl = createTransparentSpriteDataUrl(probe) || src;
+      applySpriteUrlToAll(transparentUrl);
       setCharacterState("idle");
     };
     probe.onerror = () => tryNext(index + 1);
@@ -125,7 +209,6 @@ function setStandFrame(el, col, row) {
   const safeCol = Math.max(0, Math.min(spriteCols - 1, col));
   const safeRow = Math.max(0, Math.min(spriteRows - 1, row));
   const xPct = (safeCol / (spriteCols - 1)) * 100;
-  // 縦540%拡大に合わせて各行の中央位置へ微調整
   const rowYPcts = [3.5, 34.5, 65.5, 96.5];
   const yPct = rowYPcts[safeRow] ?? 0;
 
