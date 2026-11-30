@@ -483,7 +483,6 @@ async function reverseGeocode(lat, lng) {
   const town = a.suburb || a.quarter || a.neighbourhood || "";
   const gsiTown = (gsi?.results?.lv01Nm || "").trim();
 
-  // 国土地理院の町字名が取得できた場合は日本の正規町名として優先利用
   if (gsiTown && (pref || city)) {
     const base = `${pref}${city}`;
     return gsiTown.startsWith(city) ? `${pref}${gsiTown}` : `${base}${gsiTown}`;
@@ -549,7 +548,6 @@ function fetchGpsOrigin() {
           bestPos = pos;
           st.textContent = `測位中... 現在の精度: 誤差 約${Math.round(pos.coords.accuracy)}m`;
         }
-        // 誤差25m以内になったら十分高精度なため即確定
         if (pos.coords.accuracy <= 25) {
           finalize();
         }
@@ -564,7 +562,6 @@ function fetchGpsOrigin() {
       }
     );
 
-    // 最大4秒間サンプリングして最良の座標で確定
     timerId = setTimeout(finalize, 4000);
   });
 }
@@ -580,9 +577,16 @@ $("swapBtn").onclick = () => {
   $("gpsStatus").classList.add("hidden");
 };
 
-// 「着いたよ」「次へ」などの到着報告かどうかを判定
+// 行き先変更・乗り物変更の意図を判定
+function isRouteChangeRequest(text) {
+  return /(変えて|変更|かえて|乗り物|のりもの|バス|電車|地下鉄|新幹線|飛行機|徒歩|あるいて|歩いて|安い|早い|最短|最安)/.test(text);
+}
+
+// 「着いたよ」「次へ」などの到着報告かどうかを判定（変更・再検索要求は除外）
 function isArrivalReport(text) {
-  return /(着いた|ついた|到着|着きました|つきました|次へ|次の|おわった|終わった|着いたよ|ついたよ)/.test(text);
+  if (isRouteChangeRequest(text)) return false;
+  return /^(着いた|ついた|到着|着きました|つきました|次へ|次の|おわった|終わった|着いたよ|ついたよ|おっけい|OK)$/i.test(text.trim()) ||
+    /(着いたよ|ついたよ|到着した|つきました|次に行って|次に進む)/.test(text);
 }
 
 // 「〜に行くのを手伝って」などの伴走ナビゲーション要求かどうかを判定
@@ -590,30 +594,64 @@ function isStepHelpRequest(text) {
   return /(手伝って|案内して|ナビして|教えて|一緒に|連れてって|連れて行って)/.test(text);
 }
 
+// 音声から出発地・目的地・乗り物・優先条件を抽出
 function parseVoice(text) {
   const s = text.replace(/[？?！!。、]/g, " ").trim();
   let useGps = /(今いるところ|いまいるところ|現在地|ここから|今いる場所|ここ)/.test(s);
   let from = "";
   let to = "";
+  let transportHint = "";
 
-  const m = s.match(/(.+?)から\s*(.+?)(?:まで|へ|に|にいく|に行く|に行きたい|への|の最短|の最安|のルート|ルート|経路|行き方|に行くのを|にいくのを|を手伝って|$)/);
-  if (m) {
-    if (/(今いるところ|いまいるところ|現在地|ここ|今いる場所)/.test(m[1])) useGps = true;
-    else from = m[1].trim();
-    to = m[2].replace(/(?:に行くのを|にいくのを|を手伝って|案内して).*/, "").trim();
-  } else {
-    const m2 = s.match(/(.+?)(?:まで|へ|に|にいく|に行く|に行きたい|への|の最短|の最安|のルート|ルート|経路|行き方)/);
-    if (m2) to = m2[1].replace(/^(今いるところ|いまいるところ|現在地|ここ)\s*/, "").replace(/(?:に行くのを|にいくのを|を手伝って|案内して).*/, "").trim();
+  // 乗り物変更の指定を反映
+  if (/(飛行機なし|飛行機を使わない|飛行機以外|バスだけ|バスで|バスに変えて|バスに変更|路線バス)/.test(s)) {
+    searchSettings.includeFlight = false;
+    if (/(バスで|バスに変えて|バスに変更|路線バス|バス)/.test(s)) {
+      transportHint = "できるだけバスを使う";
+    }
+  } else if (/(電車だけ|電車で|電車に変えて|電車に変更|新幹線|地下鉄|私鉄|JR)/.test(s)) {
+    searchSettings.includeFlight = false;
+    if (/新幹線/.test(s)) transportHint = "新幹線優先";
+    else if (/地下鉄/.test(s)) transportHint = "地下鉄優先";
+    else transportHint = "電車優先";
+  } else if (/(徒歩|あるいて|歩いて)/.test(s)) {
+    searchSettings.includeFlight = false;
+    transportHint = "徒歩も考慮";
+  } else if (/(飛行機|空路|ひこうき)/.test(s)) {
+    searchSettings.includeFlight = true;
+    transportHint = "飛行機利用";
   }
 
   if (/(安い|安く|最安|節約|一番安い)/.test(s)) searchSettings.preference = "cheapest";
   else if (/(最短|早い|早く|速い|速く|一番早い)/.test(s)) searchSettings.preference = "shortest";
 
-  if (/(飛行機なし|飛行機を使わない|飛行機以外|新幹線|電車だけ|バスだけ)/.test(s)) searchSettings.includeFlight = false;
-  else if (/(飛行機|空路)/.test(s)) searchSettings.includeFlight = true;
+  // 「AからBまで」のパターン
+  const m = s.match(/(.+?)から\s*(.+?)(?:まで|へ|に|にいく|に行く|に行きたい|への|の最短|の最安|のルート|ルート|経路|行き方|に行くのを|にいくのを|を手伝って|に変えて|に変更|$)/);
+  if (m) {
+    if (/(今いるところ|いまいるところ|現在地|ここ|今いる場所)/.test(m[1])) useGps = true;
+    else from = m[1].trim();
+    to = m[2].replace(/(?:に行くのを|にいくのを|を手伝って|案内して|に変えて|に変更).*/, "").trim();
+  } else {
+    // 「〜に変えて」「〜に変更」「〜に行きたい」のパターン
+    const mChange = s.match(/(.+?)(?:に変えて|に変更|にかえて)(?:$|\s)/);
+    const mTo = s.match(/(.+?)(?:まで|へ|に|にいく|に行く|に行きたい|への|の最短|の最安|のルート|ルート|経路|行き方)/);
+    if (mChange) {
+      to = mChange[1]
+        .replace(/^(行き先を|目的地を|やっぱり|じゃあ|そしたら|今いるところ|いまいるところ|現在地|ここ)\s*/g, "")
+        .trim();
+    } else if (mTo) {
+      const candidateTo = mTo[1]
+        .replace(/^(今いるところ|いまいるところ|現在地|ここ|やっぱり|じゃあ)\s*/g, "")
+        .replace(/(?:に行くのを|にいくのを|を手伝って|案内して|に変えて|に変更).*/, "")
+        .trim();
+      // 「バス」「電車」「新幹線」「徒歩」などの乗り物名だけの場合は行き先にしない
+      if (!/^(バス|電車|でんしゃ|新幹線|しんかんせん|地下鉄|徒歩|あるき|飛行機)$/.test(candidateTo)) {
+        to = candidateTo;
+      }
+    }
+  }
 
   updateSettingsSummary();
-  return { useGps, from, to };
+  return { useGps, from, to, transportHint };
 }
 
 function getActiveRoute() {
@@ -669,7 +707,7 @@ function presentStep(stepIndex, shouldSpeakNow) {
       <p><span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-900 font-bold text-[11px] mr-1.5">行く・乗る</span>${leg.boardAt}</p>
       <p><span class="px-1.5 py-0.5 rounded bg-sky-100 text-sky-900 font-bold text-[11px] mr-1.5">ここまで</span>${leg.alightAt}</p>
       ${leg.note ? `<p class="text-xs text-slate-600">💡 ${leg.note}</p>` : ""}
-      <p class="text-xs font-bold text-indigo-700 pt-1">🗣️ 着いたら「着いたよ」と話しかけてね！</p>
+      <p class="text-xs font-bold text-indigo-700 pt-1">🗣️ 着いたら「着いたよ」、変えたい時は「〇〇に変えて」や「バスに変えて」と話しかけてね！</p>
     </div>
   `;
 
@@ -689,7 +727,7 @@ function setListening(active) {
 
   if (active) {
     const promptBubble = stepNavActive
-      ? `「${getActiveRoute()?.legs?.[currentStepIndex]?.alightAt || "次の場所"}」に着いたら教えてね♪`
+      ? `着いたら「着いたよ」、変更なら「〇〇に変えて」って言ってね♪`
       : "ピロロ♪ しっかり聞いているよ。";
     setCharacterState("listening", promptBubble);
     $("voiceBox").classList.remove("hidden");
@@ -740,6 +778,7 @@ function startVoice() {
     const spoken = (finalStr || $("voiceText").textContent).trim();
     if (!spoken) return;
 
+    // ステップ案内中に「着いたよ」「次へ」と言われた場合は次のステップへ進める
     if (stepNavActive && isArrivalReport(spoken)) {
       $("userQueryBubble").textContent = `「${spoken}」`;
       presentStep(currentStepIndex + 1, true);
@@ -747,18 +786,30 @@ function startVoice() {
     }
 
     $("voiceStatus").textContent = "ナビロボがルートを調べているよ...";
-    const helpMode = isStepHelpRequest(spoken);
-    setCharacterState("thinking", `「${spoken}」だね。高精度な現在地から調べるロボ♪`);
     const p = parseVoice(spoken);
-    if (p.to) $("destination").value = p.to;
-    if (p.useGps || !p.from) {
+    const changingMidway = stepNavActive && isRouteChangeRequest(spoken);
+    const helpMode = isStepHelpRequest(spoken);
+
+    if (changingMidway) {
+      setCharacterState("thinking", `了解ロボ♪ 条件を変えて、ステップ1から調べ直すね！`);
+    } else {
+      setCharacterState("thinking", `「${spoken}」だね。まずは最初の行き方を調べるロボ♪`);
+    }
+
+    if (p.to) {
+      $("destination").value = p.to;
+    }
+
+    // 途中変更で新しい出発地が指定されていない場合は、現在の出発地（またはGPS）を維持
+    if (p.useGps || (!changingMidway && !p.from && !$("origin").value.trim())) {
       await fetchGpsOrigin();
     } else if (p.from) {
       $("origin").value = p.from;
       originCoords = null;
     }
-    $("userNote").value = spoken;
-    stepNavActive = helpMode || true;
+
+    $("userNote").value = p.transportHint ? `${spoken}（${p.transportHint}）` : spoken;
+    stepNavActive = changingMidway || helpMode || true;
     currentStepIndex = 0;
     autoSpeak = true;
     $("searchForm").requestSubmit();
