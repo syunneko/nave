@@ -19,6 +19,11 @@ type Preference = "shortest" | "cheapest";
 type LatLng = [number, number];
 type TransportMode = "train" | "bus" | "walk" | "flight";
 
+interface ChatTurn {
+  role: "user" | "assistant";
+  text: string;
+}
+
 interface RouteLeg {
   mode: TransportMode;
   lineName: string;
@@ -148,7 +153,8 @@ function buildDynamicTransitCandidates(
   origin: string,
   destination: string,
   originCoords?: LatLng,
-  includeFlight = true
+  includeFlight = true,
+  userNote = ""
 ): RouteCandidate[] {
   const cleanOrigin = origin.trim() || "出発地";
   const cleanDest = destination.trim() || "目的地";
@@ -168,6 +174,9 @@ function buildDynamicTransitCandidates(
   const hub2 = interpolatePoint(startCoord, endCoord, 0.48, 0.025, 0.025);
 
   const gpsPrefix = originCoords ? "GPS現在地周辺から" : "";
+  const preferBus = /バス/.test(userNote);
+  const preferShinkansen = /新幹線/.test(userNote);
+  const preferTrain = /電車|地下鉄|JR|私鉄/.test(userNote);
 
   if (isLongDistance) {
     const shinkansenMin = Math.max(35, Math.round(distKm * 0.32) + (seed % 10));
@@ -180,7 +189,7 @@ function buildDynamicTransitCandidates(
 
     const candidates: RouteCandidate[] = [];
 
-    if (includeFlight) {
+    if (includeFlight && !preferBus && !preferTrain && !preferShinkansen) {
       const flightAirMin = Math.max(45, Math.min(180, Math.round(distKm * 0.11) + 40));
       const accessMin = 20;
       const totalFlightMin = flightAirMin + accessMin * 2;
@@ -230,9 +239,13 @@ function buildDynamicTransitCandidates(
       });
     }
 
+    const railLineTitle = preferShinkansen
+      ? `新幹線（${cleanDest}方面・指定優先）`
+      : `新幹線・特急（${cleanDest}方面）`;
+
     candidates.push({
-      routeId: includeFlight ? "B" : "A",
-      summary: `${cleanOrigin} → ${cleanDest} 新幹線・特急ルート`,
+      routeId: candidates.length === 0 ? "A" : "B",
+      summary: `${cleanOrigin} → ${cleanDest} ${preferShinkansen ? "新幹線" : "新幹線・特急"}ルート`,
       durationMinutes: shinkansenMin,
       fareYen: shinkansenFare,
       transfers: 1,
@@ -250,7 +263,7 @@ function buildDynamicTransitCandidates(
         },
         {
           mode: "train",
-          lineName: `新幹線・特急（${cleanDest}方面）`,
+          lineName: railLineTitle,
           boardAt: `${cleanOrigin} 幹線ターミナル駅 ホーム`,
           alightAt: `${cleanDest} 到着駅 ホーム`,
           boardCoords: mid1,
@@ -263,7 +276,7 @@ function buildDynamicTransitCandidates(
     });
 
     candidates.push({
-      routeId: includeFlight ? "C" : "B",
+      routeId: candidates.length === 1 ? "B" : "C",
       summary: `${cleanOrigin} → ${cleanDest} 高速バスルート`,
       durationMinutes: highwayBusMin,
       fareYen: highwayBusFare,
@@ -279,7 +292,9 @@ function buildDynamicTransitCandidates(
           alightCoords: busStopNearDest,
           path: [startCoord, busMid, busStopNearDest],
           durationMinutes: Math.max(20, highwayBusMin - 5),
-          note: "運賃を抑えやすく乗り換えなしで移動できるルート",
+          note: preferBus
+            ? "ご希望のバス中心ルートです"
+            : "運賃を抑えやすく乗り換えなしで移動できるルート",
         },
         {
           mode: "walk",
@@ -294,7 +309,7 @@ function buildDynamicTransitCandidates(
       ],
     });
 
-    if (!includeFlight) {
+    if (!includeFlight || preferBus || preferTrain || preferShinkansen) {
       candidates.push({
         routeId: "C",
         summary: `${cleanOrigin} → ${cleanDest} 在来線・急行乗継ルート`,
@@ -337,7 +352,10 @@ function buildDynamicTransitCandidates(
       });
     }
 
-    return candidates;
+    return candidates.map((c, idx) => ({
+      ...c,
+      routeId: String.fromCharCode(65 + idx),
+    }));
   }
 
   const fastMin = Math.max(4, Math.round(distKm * 3.2) + (seed % 3));
@@ -387,7 +405,9 @@ function buildDynamicTransitCandidates(
           alightCoords: busStopNearDest,
           path: [startCoord, busMid, busStopNearDest],
           durationMinutes: Math.max(3, busMin - 3),
-          note: `${cleanDest}付近まで運賃を抑えられるバス中心ルート`,
+          note: preferBus
+            ? "ご希望のバス中心ルートです"
+            : `${cleanDest}付近まで運賃を抑えられるバス中心ルート`,
         },
         {
           mode: "walk",
@@ -528,6 +548,79 @@ function buildFallbackExplanation(
   ].join("\n");
 }
 
+app.post("/api/chat", async (req, res) => {
+  try {
+    const {
+      message,
+      history = [],
+      activeRouteSummary = "",
+      apiKey,
+    } = req.body as {
+      message?: string;
+      history?: ChatTurn[];
+      activeRouteSummary?: string;
+      apiKey?: string;
+    };
+
+    const cleanMessage = (message || "").trim();
+    if (!cleanMessage) {
+      res.status(400).json({ error: "メッセージが空です" });
+      return;
+    }
+
+    const effectiveApiKey = (apiKey || process.env.GEMINI_API_KEY || "").trim();
+    const fallbackReply = `ピピッ♪ 「${cleanMessage}」だね！お話しできて嬉しいロボ。お出かけのルートを調べたくなったら、いつでも教えてね♪`;
+
+    if (!effectiveApiKey) {
+      res.json({ reply: fallbackReply });
+      return;
+    }
+
+    const systemInstruction = [
+      "あなたは明るく親しみやすい案内ロボット『ナビロボ』です。",
+      "語尾は『〜だロボ』『〜だよ』『〜ね♪』などを自然に使い、音声読み上げでも聞き取りやすい短めの日本語（1〜3文・60〜110文字目安）で返答してください。",
+      "過剰な記号（っ！、〜の連続など）は避け、会話のテンポを大切にしてください。",
+      activeRouteSummary
+        ? `現在ユーザーは次のルートをナビ中です：${activeRouteSummary}。必要があれば優しく気遣ってください。`
+        : "経路案内や行き先変更・乗り物変更の相談が来たら、いつでも対応できることを伝えてください。",
+    ].join("\n");
+
+    const contents = [
+      ...(Array.isArray(history) ? history.slice(-8) : []).map((turn) => ({
+        role: turn.role === "assistant" ? ("model" as const) : ("user" as const),
+        parts: [{ text: turn.text }],
+      })),
+      {
+        role: "user" as const,
+        parts: [{ text: cleanMessage }],
+      },
+    ];
+
+    const ai = new GoogleGenAI({ apiKey: effectiveApiKey });
+    const response = await withTimeout(
+      ai.models.generateContent({
+        model: "gemini-3.8-flash",
+        contents,
+        config: {
+          systemInstruction,
+          maxOutputTokens: 250,
+          temperature: 0.7,
+        },
+      }),
+      5000
+    );
+
+    const reply = (response.text || "").trim() || fallbackReply;
+    res.json({ reply });
+  } catch (err: unknown) {
+    console.warn("チャットフォールバック:", err);
+    res.json({
+      reply:
+        "ピピッ♪ ちょっと回線が混み合ってるみたいだけど、お話しできるロボ！何か手伝えることはあるかな？",
+    });
+  }
+});
+
 app.post("/api/search", async (req, res) => {
   try {
     const {
@@ -550,18 +643,33 @@ app.post("/api/search", async (req, res) => {
 
     const effectiveApiKey = (apiKey || process.env.GEMINI_API_KEY || "").trim();
     const useFlight = includeFlight !== false;
+    const cleanNote = userNote || "";
     const candidates = buildDynamicTransitCandidates(
       origin,
       destination,
       originCoords,
-      useFlight
+      useFlight,
+      cleanNote
     );
 
-    const sorted = [...candidates].sort((a, b) =>
-      preference === "shortest"
+    const hasBusRequest = /バス/.test(cleanNote);
+    const hasShinkansenRequest = /新幹線/.test(cleanNote);
+
+    const sorted = [...candidates].sort((a, b) => {
+      if (hasBusRequest) {
+        const aBus = a.legs.some((l) => l.mode === "bus") ? 0 : 1;
+        const bBus = b.legs.some((l) => l.mode === "bus") ? 0 : 1;
+        if (aBus !== bBus) return aBus - bBus;
+      }
+      if (hasShinkansenRequest) {
+        const aShinkansen = a.legs.some((l) => /新幹線/.test(l.lineName)) ? 0 : 1;
+        const bShinkansen = b.legs.some((l) => /新幹線/.test(l.lineName)) ? 0 : 1;
+        if (aShinkansen !== bShinkansen) return aShinkansen - bShinkansen;
+      }
+      return preference === "shortest"
         ? a.durationMinutes - b.durationMinutes
-        : a.fareYen - b.fareYen
-    );
+        : a.fareYen - b.fareYen;
+    });
 
     const bestRoute = sorted[0];
     if (!bestRoute) {
@@ -587,7 +695,7 @@ app.post("/api/search", async (req, res) => {
       }));
 
       const prompt = [
-        `出発:${origin} / 到着:${destination} / 優先:${prefLabel} / 飛行機:${useFlight ? "利用可" : "除外"} / 要望:${userNote || "なし"} / 最適ID:${bestRoute.routeId}`,
+        `出発:${origin} / 到着:${destination} / 優先:${prefLabel} / 飛行機:${useFlight ? "利用可" : "除外"} / 要望:${cleanNote || "なし"} / 最適ID:${bestRoute.routeId}`,
         `候補:${JSON.stringify(compactCandidates)}`,
         `150〜250字の日本語Markdownで簡潔に案内してください。`,
         `1) おすすめルートと理由 2) 乗車場所・路線・降車場所 3) 他ルートとの一言比較。`,

@@ -22,6 +22,9 @@ const spriteRows = 4;
 let stepNavActive = false;
 let currentStepIndex = 0;
 
+// 通常会話の履歴（直近のやり取りを保持）
+let chatHistory = [];
+
 let searchSettings = {
   includeFlight: true,
   preference: "shortest",
@@ -93,7 +96,7 @@ function prettifySpeechText(rawText) {
     .trim();
 }
 
-// 黒背景のみを透過した PNG データURL を生成（キャラ内部の濃い紺色は残す）
+// 黒背景のみを透過した PNG データURL を生成
 function createTransparentSpriteDataUrl(img) {
   try {
     const w = img.naturalWidth;
@@ -106,16 +109,12 @@ function createTransparentSpriteDataUrl(img) {
 
     const imageData = ctx.getImageData(0, 0, w, h);
     const data = imageData.data;
-
     const visited = new Uint8Array(w * h);
     const stack = [];
 
     const isBlackBg = (idx) => {
       const p = idx * 4;
-      const r = data[p];
-      const g = data[p + 1];
-      const b = data[p + 2];
-      return r < 38 && g < 38 && b < 42;
+      return data[p] < 38 && data[p + 1] < 38 && data[p + 2] < 42;
     };
 
     const pushIfBg = (x, y) => {
@@ -174,7 +173,6 @@ function createTransparentSpriteDataUrl(img) {
   }
 }
 
-// 全スプライト要素へ読み込んだ画像を反映
 function applySpriteUrlToAll(src) {
   activeSpriteUrl = src;
   document.querySelectorAll(".stand-sprite, .stand-loading, .stand-sm, .stand-mini").forEach((el) => {
@@ -184,7 +182,6 @@ function applySpriteUrlToAll(src) {
   });
 }
 
-// スプライトシート画像のパス解決（DEMO-stand_2.png 優先 + 黒背景透過）
 function resolveCharSpriteImage() {
   const candidatesSrc = [
     "./DEMO-stand_2.png",
@@ -212,7 +209,6 @@ function resolveCharSpriteImage() {
   tryNext(0);
 }
 
-// 8列 x 4行のスプライトシートの指定コマを適用（col: 0..7, row: 0..3）
 function setStandFrame(el, col, row) {
   if (!el) return;
   const safeCol = Math.max(0, Math.min(spriteCols - 1, col));
@@ -233,7 +229,6 @@ function stopExprLoops() {
   talkExprTimer = null;
 }
 
-// 待機中のコマ送りアニメーション（1行目の0〜7コマを循環）
 function startIdleAnimation() {
   stopExprLoops();
   const standSprite = $("standSprite");
@@ -257,7 +252,6 @@ function startIdleAnimation() {
   }, 420);
 }
 
-// 音声モード画面 / 文字入力モード画面 の切り替え
 function switchScreen(mode) {
   currentMode = mode;
   const isVoice = mode === "voice";
@@ -282,7 +276,6 @@ function switchScreen(mode) {
 $("tabVoiceBtn").onclick = () => switchScreen("voice");
 $("tabInputBtn").onclick = () => switchScreen("input");
 
-// キャラクターのポーズ・アニメーション・状態バッジ・吹き出しを更新
 function setCharacterState(state, bubbleText) {
   const avatar = $("avatarWrap");
   const standSprite = $("standSprite");
@@ -347,7 +340,7 @@ function setCharacterState(state, bubbleText) {
       idx += 1;
       applyThink();
     }, 260);
-    badge.textContent = "🔍 検索中";
+    badge.textContent = "🔍 考え中";
     badge.className = "text-[10px] font-bold px-2.5 py-1 rounded-full bg-amber-100 text-amber-800";
   } else if (state === "error") {
     avatar.classList.add("char-idle");
@@ -413,7 +406,7 @@ $("saveSettingsBtn").onclick = () => {
 
 resolveCharSpriteImage();
 updateSettingsSummary();
-setCharacterState("idle", "ピピッ♪ ぼくナビロボ！「東京駅に行くのを手伝って」みたいに話しかけてね！");
+setCharacterState("idle", "ピピッ♪ ぼくナビロボ！おしゃべりも経路案内も任せてね！");
 
 function sayShortPhrase(phrase, continueListeningAfter = false) {
   if (!("speechSynthesis" in window) || !phrase) return;
@@ -458,7 +451,6 @@ function speakGuide() {
 
 $("speakBtn").onclick = () => (isSpeaking ? stopSpeech() : speakGuide());
 
-// 日本の住所表記に合わせて逆ジオコーディング（都道府県 + 市区町村 + 町丁目を優先）
 async function reverseGeocode(lat, lng) {
   const fetchJson = async (url) => {
     const ctrl = new AbortController();
@@ -492,7 +484,6 @@ async function reverseGeocode(lat, lng) {
   return osmClean || (gsiTown ? `${pref}${gsiTown}` : "");
 }
 
-// watchPosition で複数回サンプリングし、最も精度が高い（誤差が小さい）座標を採用
 function fetchGpsOrigin() {
   return new Promise((resolve) => {
     if (!navigator.geolocation) return resolve(false);
@@ -548,18 +539,12 @@ function fetchGpsOrigin() {
           bestPos = pos;
           st.textContent = `測位中... 現在の精度: 誤差 約${Math.round(pos.coords.accuracy)}m`;
         }
-        if (pos.coords.accuracy <= 25) {
-          finalize();
-        }
+        if (pos.coords.accuracy <= 25) finalize();
       },
       () => {
         if (bestPos) finalize();
       },
-      {
-        enableHighAccuracy: true,
-        maximumAge: 0,
-        timeout: 8000,
-      }
+      { enableHighAccuracy: true, maximumAge: 0, timeout: 8000 }
     );
 
     timerId = setTimeout(finalize, 4000);
@@ -577,24 +562,82 @@ $("swapBtn").onclick = () => {
   $("gpsStatus").classList.add("hidden");
 };
 
-// 行き先変更・乗り物変更の意図を判定
 function isRouteChangeRequest(text) {
-  return /(変えて|変更|かえて|乗り物|のりもの|バス|電車|地下鉄|新幹線|飛行機|徒歩|あるいて|歩いて|安い|早い|最短|最安)/.test(text);
+  return /(変えて|変更|かえて|乗り物|のりもの|バスに|バスで|バスへ|電車に|電車で|地下鉄|新幹線|飛行機|徒歩で|歩いて)/.test(text);
 }
 
-// 「着いたよ」「次へ」などの到着報告かどうかを判定（変更・再検索要求は除外）
 function isArrivalReport(text) {
   if (isRouteChangeRequest(text)) return false;
   return /^(着いた|ついた|到着|着きました|つきました|次へ|次の|おわった|終わった|着いたよ|ついたよ|おっけい|OK)$/i.test(text.trim()) ||
     /(着いたよ|ついたよ|到着した|つきました|次に行って|次に進む)/.test(text);
 }
 
-// 「〜に行くのを手伝って」などの伴走ナビゲーション要求かどうかを判定
 function isStepHelpRequest(text) {
-  return /(手伝って|案内して|ナビして|教えて|一緒に|連れてって|連れて行って)/.test(text);
+  return /(手伝って|案内して|ナビして|連れてって|連れて行って)/.test(text);
 }
 
-// 音声から出発地・目的地・乗り物・優先条件を抽出
+// 経路検索・ナビ操作の意図か、通常の雑談・会話かを判定
+function isTransitIntent(text) {
+  const s = text.trim();
+  if (stepNavActive && isArrivalReport(s)) return true;
+  if (stepNavActive && isRouteChangeRequest(s)) return true;
+
+  const hasFromTo = /(.+?)から\s*(.+?)(?:まで|へ|に|に行く|にいく|に行きたい|ルート|経路|行き方)/.test(s);
+  const hasDestinationPhrase = /(?:駅|空港|港|大学|病院|市役所|公園|タワー|ドーム|ランド|シー|ホテル|まで|へ行く|に行く|に行きたい|へいきたい|に行こう|のルート|の経路|の行き方|への行き方|に行くのを手伝って)/.test(s);
+  const hasTransitControl = /(乗り換え|乗換|終電|始発|運賃|ルート検索|経路検索|道を教えて|行き方を教えて)/.test(s);
+
+  return hasFromTo || hasDestinationPhrase || hasTransitControl;
+}
+
+// 通常会話・雑談を /api/chat に送信してナビロボとして返答
+async function handleCasualConversation(spokenText) {
+  setCharacterState("thinking", `「${spokenText}」だね♪ ちょっと待っててね！`);
+  $("voiceStatus").textContent = "ナビロボとおしゃべり中...";
+
+  const activeRoute = getActiveRoute();
+  const activeRouteSummary = stepNavActive && activeRoute
+    ? `${$("origin").value}から${$("destination").value}（現在ステップ${currentStepIndex + 1}/${activeRoute.legs.length}: ${activeRoute.legs[currentStepIndex]?.lineName}）`
+    : "";
+
+  try {
+    const res = await fetch("/api/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        message: spokenText,
+        history: chatHistory,
+        activeRouteSummary,
+      }),
+    });
+    const data = await res.json();
+    const reply = (data.reply || "ピピッ♪ お話しできて嬉しいロボ！").trim();
+
+    chatHistory.push({ role: "user", text: spokenText });
+    chatHistory.push({ role: "assistant", text: reply });
+    if (chatHistory.length > 12) chatHistory = chatHistory.slice(-12);
+
+    speechScript = reply;
+    setCharacterState("idle", reply);
+
+    // 結果エリアが表示中の場合は吹き出し欄にも会話ログを反映
+    if (!$("resultContainer").classList.contains("hidden")) {
+      $("userQueryBubble").textContent = `「${spokenText}」`;
+      $("aiReplyLead").textContent = reply;
+    }
+
+    if (currentMode === "voice") {
+      sayShortPhrase(reply, handsFreeEnabled);
+    }
+  } catch {
+    const fallback = "ピピッ♪ うまく繋がらなかったけど、もう一回話しかけてくれると嬉しいロボ！";
+    speechScript = fallback;
+    setCharacterState("idle", fallback);
+    if (currentMode === "voice") {
+      sayShortPhrase(fallback, handsFreeEnabled);
+    }
+  }
+}
+
 function parseVoice(text) {
   const s = text.replace(/[？?！!。、]/g, " ").trim();
   let useGps = /(今いるところ|いまいるところ|現在地|ここから|今いる場所|ここ)/.test(s);
@@ -602,7 +645,6 @@ function parseVoice(text) {
   let to = "";
   let transportHint = "";
 
-  // 乗り物変更の指定を反映
   if (/(飛行機なし|飛行機を使わない|飛行機以外|バスだけ|バスで|バスに変えて|バスに変更|路線バス)/.test(s)) {
     searchSettings.includeFlight = false;
     if (/(バスで|バスに変えて|バスに変更|路線バス|バス)/.test(s)) {
@@ -624,14 +666,12 @@ function parseVoice(text) {
   if (/(安い|安く|最安|節約|一番安い)/.test(s)) searchSettings.preference = "cheapest";
   else if (/(最短|早い|早く|速い|速く|一番早い)/.test(s)) searchSettings.preference = "shortest";
 
-  // 「AからBまで」のパターン
   const m = s.match(/(.+?)から\s*(.+?)(?:まで|へ|に|にいく|に行く|に行きたい|への|の最短|の最安|のルート|ルート|経路|行き方|に行くのを|にいくのを|を手伝って|に変えて|に変更|$)/);
   if (m) {
     if (/(今いるところ|いまいるところ|現在地|ここ|今いる場所)/.test(m[1])) useGps = true;
     else from = m[1].trim();
     to = m[2].replace(/(?:に行くのを|にいくのを|を手伝って|案内して|に変えて|に変更).*/, "").trim();
   } else {
-    // 「〜に変えて」「〜に変更」「〜に行きたい」のパターン
     const mChange = s.match(/(.+?)(?:に変えて|に変更|にかえて)(?:$|\s)/);
     const mTo = s.match(/(.+?)(?:まで|へ|に|にいく|に行く|に行きたい|への|の最短|の最安|のルート|ルート|経路|行き方)/);
     if (mChange) {
@@ -643,7 +683,6 @@ function parseVoice(text) {
         .replace(/^(今いるところ|いまいるところ|現在地|ここ|やっぱり|じゃあ)\s*/g, "")
         .replace(/(?:に行くのを|にいくのを|を手伝って|案内して|に変えて|に変更).*/, "")
         .trim();
-      // 「バス」「電車」「新幹線」「徒歩」などの乗り物名だけの場合は行き先にしない
       if (!/^(バス|電車|でんしゃ|新幹線|しんかんせん|地下鉄|徒歩|あるき|飛行機)$/.test(candidateTo)) {
         to = candidateTo;
       }
@@ -658,7 +697,6 @@ function getActiveRoute() {
   return candidates.find((c) => c.routeId === selectedId) || candidates.find((c) => c.routeId === bestId) || candidates[0] || null;
 }
 
-// 現在のステップ（stepIndex）の案内文と画面表示を更新
 function presentStep(stepIndex, shouldSpeakNow) {
   const route = getActiveRoute();
   if (!route || !route.legs || !route.legs.length) return false;
@@ -728,7 +766,7 @@ function setListening(active) {
   if (active) {
     const promptBubble = stepNavActive
       ? `着いたら「着いたよ」、変更なら「〇〇に変えて」って言ってね♪`
-      : "ピロロ♪ しっかり聞いているよ。";
+      : "ピロロ♪ なんでも話しかけてね！";
     setCharacterState("listening", promptBubble);
     $("voiceBox").classList.remove("hidden");
     $("voiceStatus").textContent = "🎙️ 話しかけてください...";
@@ -778,13 +816,20 @@ function startVoice() {
     const spoken = (finalStr || $("voiceText").textContent).trim();
     if (!spoken) return;
 
-    // ステップ案内中に「着いたよ」「次へ」と言われた場合は次のステップへ進める
+    // 1. ステップ案内中の到着報告（「着いたよ」「次へ」）
     if (stepNavActive && isArrivalReport(spoken)) {
       $("userQueryBubble").textContent = `「${spoken}」`;
       presentStep(currentStepIndex + 1, true);
       return;
     }
 
+    // 2. 経路検索・目的地変更・乗り物変更の意図ではない場合は通常会話へ
+    if (!isTransitIntent(spoken)) {
+      await handleCasualConversation(spoken);
+      return;
+    }
+
+    // 3. 経路検索・ステップ伴走ナビゲーション
     $("voiceStatus").textContent = "ナビロボがルートを調べているよ...";
     const p = parseVoice(spoken);
     const changingMidway = stepNavActive && isRouteChangeRequest(spoken);
@@ -796,11 +841,8 @@ function startVoice() {
       setCharacterState("thinking", `「${spoken}」だね。まずは最初の行き方を調べるロボ♪`);
     }
 
-    if (p.to) {
-      $("destination").value = p.to;
-    }
+    if (p.to) $("destination").value = p.to;
 
-    // 途中変更で新しい出発地が指定されていない場合は、現在の出発地（またはGPS）を維持
     if (p.useGps || (!changingMidway && !p.from && !$("origin").value.trim())) {
       await fetchGpsOrigin();
     } else if (p.from) {
@@ -952,3 +994,28 @@ $("searchForm").onsubmit = async (e) => {
     $("submitBtn").disabled = false;
   }
 };
+
+// 広告バナーの閉じるボタン＆AdSense初期化
+const closeAdBtn = $("closeAdBannerBtn");
+if (closeAdBtn) {
+  closeAdBtn.onclick = () => {
+    const banner = $("bottomAdBanner");
+    if (banner) banner.classList.add("hidden");
+    document.body.classList.remove("pb-24");
+  };
+}
+
+function initAdsIfAvailable() {
+  if (typeof window.adsbygoogle === "undefined") return;
+  document.querySelectorAll("ins.adsbygoogle").forEach((ins) => {
+    if (!ins.dataset.adsbygoogleStatus) {
+      try {
+        (window.adsbygoogle = window.adsbygoogle || []).push({});
+      } catch {
+        // 広告ブロック環境等では無視
+      }
+    }
+  });
+}
+
+window.addEventListener("load", initAdsIfAvailable);
