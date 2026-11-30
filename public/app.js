@@ -576,28 +576,58 @@ function isStepHelpRequest(text) {
   return /(手伝って|案内して|ナビして|連れてって|連れて行って)/.test(text);
 }
 
-// 経路検索・ナビ操作の意図か、通常の雑談・会話かを判定
+// 「近くの駅は？」「最寄り駅どこ？」「今どこ？」「近くのお店」など周辺情報・質問の判定
+function isNearbyOrInfoQuestion(text) {
+  const s = text.trim();
+  const asksNearby = /(近くの|ちかくの|最寄りの|もよりの|周辺の|付近の|一番近い|いちばん近い)/.test(s);
+  const asksWhere = /(どこ|どれ|何駅|なにえき|教えて|おしえて|ある？|ありますか|知りたい)/.test(s);
+  const wantsToMoveToNamedPlace = /(.+?)(?:駅|空港|港|大学|病院|市役所|公園|タワー|ドーム|ホテル)(?:まで|へ行く|に行く|に行きたい)/.test(s);
+  return (asksNearby && asksWhere && !wantsToMoveToNamedPlace) || /^(今どこ|いまどこ|現在地は|ここはどこ)/.test(s);
+}
+
+// 経路検索・ナビ操作の意図か、通常の雑談・周辺質問かを判定
 function isTransitIntent(text) {
   const s = text.trim();
+
+  // 1. 「近くの駅はどこ？」「今どこ？」などの周辺・位置質問は経路再検索にしない
+  if (isNearbyOrInfoQuestion(s)) return false;
+
+  // 2. ステップ案内中の到着報告・ルート変更
   if (stepNavActive && isArrivalReport(s)) return true;
   if (stepNavActive && isRouteChangeRequest(s)) return true;
 
+  // 3. 「AからBまで」または「具体的な目的地＋移動動詞」がある場合のみ経路検索
   const hasFromTo = /(.+?)から\s*(.+?)(?:まで|へ|に|に行く|にいく|に行きたい|ルート|経路|行き方)/.test(s);
-  const hasDestinationPhrase = /(?:駅|空港|港|大学|病院|市役所|公園|タワー|ドーム|ランド|シー|ホテル|まで|へ行く|に行く|に行きたい|へいきたい|に行こう|のルート|の経路|の行き方|への行き方|に行くのを手伝って)/.test(s);
-  const hasTransitControl = /(乗り換え|乗換|終電|始発|運賃|ルート検索|経路検索|道を教えて|行き方を教えて)/.test(s);
+  const hasDestinationMove = /(?:まで|へ行く|に行く|に行きたい|へいきたい|に行こう|のルート|の経路|の行き方|への行き方|に行くのを手伝って|にいくのを手伝って)/.test(s);
+  const hasTransitControl = /(乗り換え案内|ルート検索|経路検索)/.test(s);
 
-  return hasFromTo || hasDestinationPhrase || hasTransitControl;
+  return hasFromTo || hasDestinationMove || hasTransitControl;
 }
 
-// 通常会話・雑談を /api/chat に送信してナビロボとして返答
+// 通常会話・周辺質問を /api/chat に送信してナビロボとして返答
 async function handleCasualConversation(spokenText) {
   setCharacterState("thinking", `「${spokenText}」だね♪ ちょっと待っててね！`);
-  $("voiceStatus").textContent = "ナビロボとおしゃべり中...";
+  $("voiceStatus").textContent = "ナビロボがお答えしているよ...";
 
+  // 「近くの駅」など現在地が関係する質問なのにGPS未取得なら取得を試みる
+  if (isNearbyOrInfoQuestion(spokenText) && !originCoords) {
+    await fetchGpsOrigin();
+  }
+
+  const currentOrigin = $("origin").value.trim();
+  const currentDest = $("destination").value.trim();
   const activeRoute = getActiveRoute();
-  const activeRouteSummary = stepNavActive && activeRoute
-    ? `${$("origin").value}から${$("destination").value}（現在ステップ${currentStepIndex + 1}/${activeRoute.legs.length}: ${activeRoute.legs[currentStepIndex]?.lineName}）`
-    : "";
+
+  const contextLines = [];
+  if (currentOrigin) {
+    contextLines.push(`ユーザーの現在地・出発地: ${currentOrigin}${originCoords ? ` (緯度${originCoords[0]}, 経度${originCoords[1]})` : ""}`);
+  }
+  if (stepNavActive && activeRoute) {
+    const leg = activeRoute.legs[currentStepIndex];
+    contextLines.push(
+      `現在ナビ中のルート: ${currentOrigin}から${currentDest}（ステップ${currentStepIndex + 1}/${activeRoute.legs.length}: ${leg?.lineName}で${leg?.boardAt}→${leg?.alightAt}）`
+    );
+  }
 
   try {
     const res = await fetch("/api/chat", {
@@ -606,7 +636,7 @@ async function handleCasualConversation(spokenText) {
       body: JSON.stringify({
         message: spokenText,
         history: chatHistory,
-        activeRouteSummary,
+        activeRouteSummary: contextLines.join(" / "),
       }),
     });
     const data = await res.json();
@@ -619,7 +649,6 @@ async function handleCasualConversation(spokenText) {
     speechScript = reply;
     setCharacterState("idle", reply);
 
-    // 結果エリアが表示中の場合は吹き出し欄にも会話ログを反映
     if (!$("resultContainer").classList.contains("hidden")) {
       $("userQueryBubble").textContent = `「${spokenText}」`;
       $("aiReplyLead").textContent = reply;
@@ -629,7 +658,7 @@ async function handleCasualConversation(spokenText) {
       sayShortPhrase(reply, handsFreeEnabled);
     }
   } catch {
-    const fallback = "ピピッ♪ うまく繋がらなかったけど、もう一回話しかけてくれると嬉しいロボ！";
+    const fallback = "ピピッ♪ ちょっと繋がりにくかったけど、もう一回話しかけてくれると嬉しいロボ！";
     speechScript = fallback;
     setCharacterState("idle", fallback);
     if (currentMode === "voice") {
@@ -683,7 +712,7 @@ function parseVoice(text) {
         .replace(/^(今いるところ|いまいるところ|現在地|ここ|やっぱり|じゃあ)\s*/g, "")
         .replace(/(?:に行くのを|にいくのを|を手伝って|案内して|に変えて|に変更).*/, "")
         .trim();
-      if (!/^(バス|電車|でんしゃ|新幹線|しんかんせん|地下鉄|徒歩|あるき|飛行機)$/.test(candidateTo)) {
+      if (!/^(バス|電車|でんしゃ|新幹線|しんかんせん|地下鉄|徒歩|あるき|飛行機|近く|ちかく|最寄り)$/.test(candidateTo)) {
         to = candidateTo;
       }
     }
@@ -823,16 +852,23 @@ function startVoice() {
       return;
     }
 
-    // 2. 経路検索・目的地変更・乗り物変更の意図ではない場合は通常会話へ
+    // 2. 経路検索・目的地変更・乗り物変更の意図ではない場合は通常会話・周辺質問へ
     if (!isTransitIntent(spoken)) {
       await handleCasualConversation(spoken);
       return;
     }
 
     // 3. 経路検索・ステップ伴走ナビゲーション
-    $("voiceStatus").textContent = "ナビロボがルートを調べているよ...";
     const p = parseVoice(spoken);
     const changingMidway = stepNavActive && isRouteChangeRequest(spoken);
+
+    // 目的地も乗り物変更も抽出できなかった場合は、前回ルートの誤リピートを防ぎ会話へ回す
+    if (!p.to && !changingMidway) {
+      await handleCasualConversation(spoken);
+      return;
+    }
+
+    $("voiceStatus").textContent = "ナビロボがルートを調べているよ...";
     const helpMode = isStepHelpRequest(spoken);
 
     if (changingMidway) {
