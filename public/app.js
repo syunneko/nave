@@ -321,8 +321,8 @@ function sayShortPhrase(phrase, continueListeningAfter = false) {
   if (robotVoice) utterance.voice = robotVoice;
 
   utterance.lang = "ja-JP";
-  utterance.rate = 1.06;
-  utterance.pitch = 1.58;
+  utterance.rate = 1.0;
+  utterance.pitch = 1.16;
   utterance.volume = 1.0;
 
   utterance.onstart = () => {
