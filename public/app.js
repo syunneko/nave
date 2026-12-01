@@ -153,7 +153,6 @@ function renderSubscriptionUI() {
 }
 
 async function syncSubscriptionWithServer() {
-  // Stripe Checkout からの戻りURL (?checkout=success) 対応
   const params = new URLSearchParams(window.location.search);
   if (params.get("checkout") === "success") {
     subState.plan = "plus";
@@ -259,7 +258,7 @@ const MODE_BADGE = {
   walk: '<span class="px-2 py-0.5 text-xs font-bold rounded bg-slate-100 text-slate-700 border border-slate-200">🚶 徒歩</span>',
 };
 
-function pickCuteJapaneseVoice() {
+function pickRobotJapaneseVoice() {
   if (!("speechSynthesis" in window)) return null;
   if (cachedCuteVoice) return cachedCuteVoice;
 
@@ -268,17 +267,13 @@ function pickCuteJapaneseVoice() {
   if (!jaVoices.length) return null;
 
   const preferredKeywords = [
-    /nanami/i,
-    /kyoko/i,
+    /google\s*日本語/i,
+    /espeak/i,
+    /robot/i,
     /haruka/i,
     /sayaka/i,
-    /mizuki/i,
-    /ayumi/i,
-    /google\s*日本語/i,
-    /female/i,
-    /girl/i,
+    /kyoko/i,
   ];
-  const avoidedKeywords = [/otoya/i, /ichiro/i, /keita/i, /male/i];
 
   for (const pat of preferredKeywords) {
     const matched = jaVoices.find((v) => pat.test(v.name));
@@ -288,32 +283,61 @@ function pickCuteJapaneseVoice() {
     }
   }
 
-  const nonMale = jaVoices.find((v) => !avoidedKeywords.some((pat) => pat.test(v.name)));
-  cachedCuteVoice = nonMale || jaVoices[0];
+  cachedCuteVoice = jaVoices[0];
   return cachedCuteVoice;
 }
 
 if ("speechSynthesis" in window) {
   speechSynthesis.onvoiceschanged = () => {
     cachedCuteVoice = null;
-    pickCuteJapaneseVoice();
+    pickRobotJapaneseVoice();
   };
 }
 
 function prettifySpeechText(rawText) {
   return String(rawText || "")
-    .replace(/向かうよ！/g, "、しゅっぱつだロボ♪")
-    .replace(/見つかったよ！/g, "、ピピッ♪ 見つけたよ。")
-    .replace(/調べているよ！/g, "、いま調べているロボ。")
-    .replace(/ごめんね、/g, "ごめんねロボ、")
+    .replace(/[♪♡★☆]+/g, "")
+    .replace(/向かうよ！/g, "、移動を開始します。")
+    .replace(/見つかったよ！/g, "、ルートを検出しました。")
+    .replace(/調べているよ！/g, "、データを検索中です。")
+    .replace(/ごめんね、/g, "エラー。すみません、")
     .replace(/([0-9０-９]+)分/g, "$1ふん")
     .replace(/([0-9０-９]+)円/g, "$1えん")
-    .replace(/[〜～]+/g, "、")
-    .replace(/！+/g, "。")
+    .replace(/[、,]+/g, " ")
+    .replace(/[〜～]+/g, " ")
+    .replace(/[！!]+/g, "。")
     .replace(/っ！/g, "。")
-    .replace(/、+/g, "、")
     .replace(/。+/g, "。")
+    .replace(/\s+/g, " ")
     .trim();
+}
+
+function sayShortPhrase(phrase, continueListeningAfter = false) {
+  if (!("speechSynthesis" in window) || !phrase) return;
+  speechSynthesis.cancel();
+
+  const utterance = new SpeechSynthesisUtterance(prettifySpeechText(phrase));
+  const robotVoice = pickRobotJapaneseVoice();
+  if (robotVoice) utterance.voice = robotVoice;
+
+  utterance.lang = "ja-JP";
+  utterance.rate = 1.06;
+  utterance.pitch = 1.58;
+  utterance.volume = 1.0;
+
+  utterance.onstart = () => {
+    isSpeaking = true;
+    $("speakBtn").textContent = "⏹️ 停止";
+    $("speakingIndicator").classList.replace("hidden", "flex");
+    setCharacterState("speaking");
+  };
+  utterance.onend = utterance.onerror = () => {
+    stopSpeech();
+    if (continueListeningAfter && handsFreeEnabled && currentMode === "voice") {
+      setTimeout(() => startVoice(), 350);
+    }
+  };
+  speechSynthesis.speak(utterance);
 }
 
 function createTransparentSpriteDataUrl(img) {
@@ -620,7 +644,7 @@ $("saveSettingsBtn").onclick = () => {
   updateSettingsSummary();
   closeSettingsModal();
   setCharacterState("idle", "設定を更新したロボ♪ いつでも話しかけてね！");
-  sayShortPhrase("設定を更新したロボ♪ いつでも話しかけてね。");
+  sayShortPhrase("設定を更新しました。いつでも話しかけてください。", false);
 };
 
 resolveCharSpriteImage();
@@ -628,34 +652,6 @@ updateSettingsSummary();
 renderSubscriptionUI();
 syncSubscriptionWithServer();
 setCharacterState("idle", "ピピッ♪ ぼくナビロボ！おしゃべりも経路案内も任せてね！");
-
-function sayShortPhrase(phrase, continueListeningAfter = false) {
-  if (!("speechSynthesis" in window) || !phrase) return;
-  speechSynthesis.cancel();
-
-  const utterance = new SpeechSynthesisUtterance(prettifySpeechText(phrase));
-  const cuteVoice = pickCuteJapaneseVoice();
-  if (cuteVoice) utterance.voice = cuteVoice;
-
-  utterance.lang = "ja-JP";
-  utterance.rate = 1.02;
-  utterance.pitch = 1.34;
-  utterance.volume = 1.0;
-
-  utterance.onstart = () => {
-    isSpeaking = true;
-    $("speakBtn").textContent = "⏹️ 停止";
-    $("speakingIndicator").classList.replace("hidden", "flex");
-    setCharacterState("speaking");
-  };
-  utterance.onend = utterance.onerror = () => {
-    stopSpeech();
-    if (continueListeningAfter && handsFreeEnabled && currentMode === "voice") {
-      setTimeout(() => startVoice(), 350);
-    }
-  };
-  speechSynthesis.speak(utterance);
-}
 
 function stopSpeech() {
   if ("speechSynthesis" in window) speechSynthesis.cancel();
