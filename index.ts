@@ -541,7 +541,7 @@ async function generateFast(
     try {
       return await withTimeout(
         ai.models.generateContent({
-          model: "gemini-3.8-flash",
+          model: "gemini-2.5-flash",
           contents: prompt,
           config: {
             maxOutputTokens: 450,
@@ -589,6 +589,22 @@ function buildFallbackExplanation(
   ].join("\n");
 }
 
+function buildFriendlyChatFallback(cleanMessage: string): string {
+  if (/おはよう/.test(cleanMessage)) {
+    return "ピピッ♪ おはようロボ！今日も元気いっぱいお出かけサポートするよ♪ どこに行きたいかな？";
+  }
+  if (/こんにちは|やっほー|ハロー/.test(cleanMessage)) {
+    return "ピピッ♪ こんにちはロボ！今日もいい日だね♪ どこか行きたい場所はあるかな？";
+  }
+  if (/こんばんは/.test(cleanMessage)) {
+    return "ピピッ♪ こんばんはロボ！夜のお出かけも安全第一で案内するよ♪";
+  }
+  if (/ありがとう/.test(cleanMessage)) {
+    return "どういたしましてロボ♪ いつでも頼ってね！";
+  }
+  return `ピピッ♪ 「${cleanMessage}」だね！お話しできて嬉しいロボ。お出かけのルートを調べたくなったら、いつでも教えてね♪`;
+}
+
 app.get("/api/subscription/status", (req, res) => {
   const userId = String(req.query.userId || "guest_user");
   const sub = getUserSub(userId);
@@ -617,47 +633,47 @@ app.post("/api/subscription/activate", (req, res) => {
 });
 
 app.post("/api/chat", async (req, res) => {
+  const {
+    userId = "guest_user",
+    message,
+    history = [],
+    activeRouteSummary = "",
+    apiKey,
+    plan,
+  } = req.body as {
+    userId?: string;
+    message?: string;
+    history?: ChatTurn[];
+    activeRouteSummary?: string;
+    apiKey?: string;
+    plan?: SubscriptionPlan;
+  };
+
+  const cleanMessage = (message || "").trim();
+  if (!cleanMessage) {
+    res.status(400).json({ error: "メッセージが空です" });
+    return;
+  }
+
+  const sub = getUserSub(userId, plan);
+  if (sub.plan !== "plus" && sub.chatCount >= FREE_CHAT_LIMIT) {
+    res.status(402).json({
+      error: `本日の無料会話上限（${FREE_CHAT_LIMIT}回）に達しました。Plusプランへアップグレードすると無制限でお話しできます。`,
+      upgradeRequired: true,
+    });
+    return;
+  }
+  sub.chatCount += 1;
+
+  const fallbackReply = buildFriendlyChatFallback(cleanMessage);
+  const effectiveApiKey = (apiKey || process.env.GEMINI_API_KEY || "").trim();
+
+  if (!effectiveApiKey) {
+    res.json({ reply: fallbackReply });
+    return;
+  }
+
   try {
-    const {
-      userId = "guest_user",
-      message,
-      history = [],
-      activeRouteSummary = "",
-      apiKey,
-      plan,
-    } = req.body as {
-      userId?: string;
-      message?: string;
-      history?: ChatTurn[];
-      activeRouteSummary?: string;
-      apiKey?: string;
-      plan?: SubscriptionPlan;
-    };
-
-    const sub = getUserSub(userId, plan);
-    if (sub.plan !== "plus" && sub.chatCount >= FREE_CHAT_LIMIT) {
-      res.status(402).json({
-        error: `本日の無料会話上限（${FREE_CHAT_LIMIT}回）に達しました。Plusプランへアップグレードすると無制限でお話しできます。`,
-        upgradeRequired: true,
-      });
-      return;
-    }
-    sub.chatCount += 1;
-
-    const cleanMessage = (message || "").trim();
-    if (!cleanMessage) {
-      res.status(400).json({ error: "メッセージが空です" });
-      return;
-    }
-
-    const effectiveApiKey = (apiKey || process.env.GEMINI_API_KEY || "").trim();
-    const fallbackReply = `ピピッ♪ 「${cleanMessage}」だね！お話しできて嬉しいロボ。お出かけのルートを調べたくなったら、いつでも教えてね♪`;
-
-    if (!effectiveApiKey) {
-      res.json({ reply: fallbackReply });
-      return;
-    }
-
     const systemInstruction = [
       "あなたは明るく親しみやすい案内ロボット『ナビロボ』です。",
       "語尾は『〜だロボ』『〜だよ』『〜ね♪』などを自然に使い、音声読み上げでも聞き取りやすい短めの日本語（1〜3文・60〜110文字目安）で返答してください。",
@@ -681,7 +697,7 @@ app.post("/api/chat", async (req, res) => {
     const ai = new GoogleGenAI({ apiKey: effectiveApiKey });
     const response = await withTimeout(
       ai.models.generateContent({
-        model: "gemini-3.8-flash",
+        model: "gemini-2.5-flash",
         contents,
         config: {
           systemInstruction,
@@ -689,17 +705,14 @@ app.post("/api/chat", async (req, res) => {
           temperature: 0.7,
         },
       }),
-      5000
+      6000
     );
 
     const reply = (response.text || "").trim() || fallbackReply;
     res.json({ reply });
   } catch (err: unknown) {
     console.warn("チャットフォールバック:", err);
-    res.json({
-      reply:
-        "ピピッ♪ ちょっと回線が混み合ってるみたいだけど、お話しできるロボ！何か手伝えることはあるかな？",
-    });
+    res.json({ reply: fallbackReply });
   }
 });
 
@@ -799,7 +812,7 @@ app.post("/api/search", async (req, res) => {
 
       try {
         const ai = new GoogleGenAI({ apiKey: effectiveApiKey });
-        const response = await generateFast(ai, prompt, 1, 5000);
+        const response = await generateFast(ai, prompt, 1, 6000);
         if (response.text && response.text.trim()) {
           aiExplanation = response.text.trim();
         }
