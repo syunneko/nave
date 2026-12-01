@@ -18,6 +18,7 @@ app.get("/", (_req, res) => {
 type Preference = "shortest" | "cheapest";
 type LatLng = [number, number];
 type TransportMode = "train" | "bus" | "walk" | "flight";
+type SubscriptionPlan = "free" | "plus";
 
 interface ChatTurn {
   role: "user" | "assistant";
@@ -244,7 +245,7 @@ function buildDynamicTransitCandidates(
       : `新幹線・特急（${cleanDest}方面）`;
 
     candidates.push({
-      routeId: candidates.length === 0 ? "A" : "B",
+      routeId: "B",
       summary: `${cleanOrigin} → ${cleanDest} ${preferShinkansen ? "新幹線" : "新幹線・特急"}ルート`,
       durationMinutes: shinkansenMin,
       fareYen: shinkansenFare,
@@ -276,7 +277,7 @@ function buildDynamicTransitCandidates(
     });
 
     candidates.push({
-      routeId: candidates.length === 1 ? "B" : "C",
+      routeId: "C",
       summary: `${cleanOrigin} → ${cleanDest} 高速バスルート`,
       durationMinutes: highwayBusMin,
       fareYen: highwayBusFare,
@@ -311,7 +312,7 @@ function buildDynamicTransitCandidates(
 
     if (!includeFlight || preferBus || preferTrain || preferShinkansen) {
       candidates.push({
-        routeId: "C",
+        routeId: "D",
         summary: `${cleanOrigin} → ${cleanDest} 在来線・急行乗継ルート`,
         durationMinutes: localComboMin,
         fareYen: localComboFare,
@@ -548,6 +549,19 @@ function buildFallbackExplanation(
   ].join("\n");
 }
 
+app.post("/api/subscription/activate", (req, res) => {
+  const { plan } = (req.body || {}) as { plan?: SubscriptionPlan };
+  const selectedPlan: SubscriptionPlan = plan === "plus" ? "plus" : "free";
+
+  // 本番で Stripe Checkout を使う場合は環境変数 STRIPE_PLUS_CHECKOUT_URL を設定してリダイレクト可能
+  if (selectedPlan === "plus" && process.env.STRIPE_PLUS_CHECKOUT_URL) {
+    res.json({ plan: selectedPlan, checkoutUrl: process.env.STRIPE_PLUS_CHECKOUT_URL });
+    return;
+  }
+
+  res.json({ plan: selectedPlan, active: true });
+});
+
 app.post("/api/chat", async (req, res) => {
   try {
     const {
@@ -560,6 +574,7 @@ app.post("/api/chat", async (req, res) => {
       history?: ChatTurn[];
       activeRouteSummary?: string;
       apiKey?: string;
+      plan?: SubscriptionPlan;
     };
 
     const cleanMessage = (message || "").trim();
@@ -639,6 +654,7 @@ app.post("/api/search", async (req, res) => {
       apiKey?: string;
       originCoords?: LatLng;
       includeFlight?: boolean;
+      plan?: SubscriptionPlan;
     };
 
     const effectiveApiKey = (apiKey || process.env.GEMINI_API_KEY || "").trim();

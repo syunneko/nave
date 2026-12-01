@@ -25,6 +25,174 @@ let currentStepIndex = 0;
 // 通常会話の履歴（直近のやり取りを保持）
 let chatHistory = [];
 
+// サブスクリプション状態（ブラウザ保存 + サーバー同期）
+const SUB_STORAGE_KEY = "transit_ai_sub_state_v1";
+const FREE_DAILY_SEARCH_LIMIT = 10;
+const FREE_DAILY_CHAT_LIMIT = 30;
+
+function getTodayKey() {
+  const d = new Date();
+  return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+}
+
+function loadSubscriptionState() {
+  const today = getTodayKey();
+  try {
+    const raw = localStorage.getItem(SUB_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      const isSameDay = parsed.date === today;
+      return {
+        plan: parsed.plan === "plus" ? "plus" : "free",
+        date: today,
+        searchCount: isSameDay ? Number(parsed.searchCount) || 0 : 0,
+        chatCount: isSameDay ? Number(parsed.chatCount) || 0 : 0,
+      };
+    }
+  } catch {
+    // ストレージ利用不可時はデフォルト
+  }
+  return { plan: "free", date: today, searchCount: 0, chatCount: 0 };
+}
+
+let subState = loadSubscriptionState();
+
+function saveSubscriptionState() {
+  try {
+    localStorage.setItem(SUB_STORAGE_KEY, JSON.stringify(subState));
+  } catch {
+    // 無視
+  }
+  renderSubscriptionUI();
+}
+
+function isPlusMember() {
+  return subState.plan === "plus";
+}
+
+function canUseSearch() {
+  if (isPlusMember()) return true;
+  if (subState.date !== getTodayKey()) {
+    subState.date = getTodayKey();
+    subState.searchCount = 0;
+    subState.chatCount = 0;
+  }
+  return subState.searchCount < FREE_DAILY_SEARCH_LIMIT;
+}
+
+function consumeSearchQuota() {
+  if (isPlusMember()) return;
+  subState.searchCount += 1;
+  saveSubscriptionState();
+}
+
+function canUseChat() {
+  if (isPlusMember()) return true;
+  if (subState.date !== getTodayKey()) {
+    subState.date = getTodayKey();
+    subState.searchCount = 0;
+    subState.chatCount = 0;
+  }
+  return subState.chatCount < FREE_DAILY_CHAT_LIMIT;
+}
+
+function consumeChatQuota() {
+  if (isPlusMember()) return;
+  subState.chatCount += 1;
+  saveSubscriptionState();
+}
+
+function renderSubscriptionUI() {
+  const badge = $("planBadge");
+  const usageText = $("subUsageText");
+  const freeBtn = $("selectFreePlanBtn");
+  const plusBtn = $("selectPlusPlanBtn");
+
+  if (badge) {
+    if (isPlusMember()) {
+      badge.textContent = "✨ Plus会員";
+      badge.className = "shrink-0 text-[11px] font-extrabold px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300";
+    } else {
+      badge.textContent = "無料プラン";
+      badge.className = "shrink-0 text-[11px] font-extrabold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200";
+    }
+  }
+
+  if (usageText) {
+    if (isPlusMember()) {
+      usageText.textContent = "現在：✨ ナビロボ Plus（検索・会話ともに無制限）";
+    } else {
+      usageText.textContent = `現在：無料プラン（本日の検索 ${subState.searchCount}/${FREE_DAILY_SEARCH_LIMIT}回 ・ 会話 ${subState.chatCount}/${FREE_DAILY_CHAT_LIMIT}回）`;
+    }
+  }
+
+  if (freeBtn) {
+    freeBtn.disabled = !isPlusMember();
+    freeBtn.textContent = !isPlusMember() ? "現在のプラン" : "無料プランに戻す";
+  }
+  if (plusBtn) {
+    plusBtn.disabled = isPlusMember();
+    plusBtn.textContent = isPlusMember() ? "✨ Plusプラン利用中" : "Plusプランを開始する";
+  }
+}
+
+function openSubModal(noticeMsg = "") {
+  renderSubscriptionUI();
+  const fb = $("subFeedback");
+  if (fb) {
+    if (noticeMsg) {
+      fb.textContent = noticeMsg;
+      fb.classList.remove("hidden");
+    } else {
+      fb.textContent = "";
+      fb.classList.add("hidden");
+    }
+  }
+  $("subModal").classList.remove("hidden");
+}
+
+function closeSubModal() {
+  $("subModal").classList.add("hidden");
+}
+
+$("openSubBtn").onclick = () => openSubModal("");
+$("closeSubBtn").onclick = closeSubModal;
+
+$("selectFreePlanBtn").onclick = () => {
+  subState.plan = "free";
+  saveSubscriptionState();
+  const fb = $("subFeedback");
+  if (fb) {
+    fb.textContent = "無料プランに切り替えました。";
+    fb.classList.remove("hidden");
+  }
+};
+
+$("selectPlusPlanBtn").onclick = async () => {
+  try {
+    const res = await fetch("/api/subscription/activate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ plan: "plus" }),
+    });
+    const data = await res.json();
+    if (data?.checkoutUrl) {
+      window.location.href = data.checkoutUrl;
+      return;
+    }
+  } catch {
+    // ローカル/デモ環境では即時反映
+  }
+  subState.plan = "plus";
+  saveSubscriptionState();
+  const fb = $("subFeedback");
+  if (fb) {
+    fb.textContent = "✨ ナビロボ Plus が有効になりました！検索・会話が無制限で使えます。";
+    fb.classList.remove("hidden");
+  }
+  setCharacterState("idle", "ピピッ♪ Plusプランありがとうロボ！たくさんお出かけしようね♪");
+};
+
 let searchSettings = {
   includeFlight: true,
   preference: "shortest",
@@ -37,7 +205,6 @@ const MODE_BADGE = {
   walk: '<span class="px-2 py-0.5 text-xs font-bold rounded bg-slate-100 text-slate-700 border border-slate-200">🚶 徒歩</span>',
 };
 
-// かわいいロボット寄りの日本語音声を優先選択
 function pickCuteJapaneseVoice() {
   if (!("speechSynthesis" in window)) return null;
   if (cachedCuteVoice) return cachedCuteVoice;
@@ -79,7 +246,6 @@ if ("speechSynthesis" in window) {
   };
 }
 
-// 聞き取りやすさとロボットらしさを両立させた読み上げ文へ整形
 function prettifySpeechText(rawText) {
   return String(rawText || "")
     .replace(/向かうよ！/g, "、しゅっぱつだロボ♪")
@@ -96,7 +262,6 @@ function prettifySpeechText(rawText) {
     .trim();
 }
 
-// 黒背景のみを透過した PNG データURL を生成
 function createTransparentSpriteDataUrl(img) {
   try {
     const w = img.naturalWidth;
@@ -406,6 +571,7 @@ $("saveSettingsBtn").onclick = () => {
 
 resolveCharSpriteImage();
 updateSettingsSummary();
+renderSubscriptionUI();
 setCharacterState("idle", "ピピッ♪ ぼくナビロボ！おしゃべりも経路案内も任せてね！");
 
 function sayShortPhrase(phrase, continueListeningAfter = false) {
@@ -576,7 +742,6 @@ function isStepHelpRequest(text) {
   return /(手伝って|案内して|ナビして|連れてって|連れて行って)/.test(text);
 }
 
-// 「近くの駅は？」「最寄り駅どこ？」「今どこ？」「近くのお店」など周辺情報・質問の判定
 function isNearbyOrInfoQuestion(text) {
   const s = text.trim();
   const asksNearby = /(近くの|ちかくの|最寄りの|もよりの|周辺の|付近の|一番近い|いちばん近い)/.test(s);
@@ -585,18 +750,12 @@ function isNearbyOrInfoQuestion(text) {
   return (asksNearby && asksWhere && !wantsToMoveToNamedPlace) || /^(今どこ|いまどこ|現在地は|ここはどこ)/.test(s);
 }
 
-// 経路検索・ナビ操作の意図か、通常の雑談・周辺質問かを判定
 function isTransitIntent(text) {
   const s = text.trim();
-
-  // 1. 「近くの駅はどこ？」「今どこ？」などの周辺・位置質問は経路再検索にしない
   if (isNearbyOrInfoQuestion(s)) return false;
-
-  // 2. ステップ案内中の到着報告・ルート変更
   if (stepNavActive && isArrivalReport(s)) return true;
   if (stepNavActive && isRouteChangeRequest(s)) return true;
 
-  // 3. 「AからBまで」または「具体的な目的地＋移動動詞」がある場合のみ経路検索
   const hasFromTo = /(.+?)から\s*(.+?)(?:まで|へ|に|に行く|にいく|に行きたい|ルート|経路|行き方)/.test(s);
   const hasDestinationMove = /(?:まで|へ行く|に行く|に行きたい|へいきたい|に行こう|のルート|の経路|の行き方|への行き方|に行くのを手伝って|にいくのを手伝って)/.test(s);
   const hasTransitControl = /(乗り換え案内|ルート検索|経路検索)/.test(s);
@@ -604,12 +763,18 @@ function isTransitIntent(text) {
   return hasFromTo || hasDestinationMove || hasTransitControl;
 }
 
-// 通常会話・周辺質問を /api/chat に送信してナビロボとして返答
 async function handleCasualConversation(spokenText) {
+  if (!canUseChat()) {
+    const limitMsg = `本日の無料会話上限（${FREE_DAILY_CHAT_LIMIT}回）に達したロボ。Plusプランなら無制限でお話しできるよ♪`;
+    setCharacterState("idle", limitMsg);
+    openSubModal(limitMsg);
+    return;
+  }
+
+  consumeChatQuota();
   setCharacterState("thinking", `「${spokenText}」だね♪ ちょっと待っててね！`);
   $("voiceStatus").textContent = "ナビロボがお答えしているよ...";
 
-  // 「近くの駅」など現在地が関係する質問なのにGPS未取得なら取得を試みる
   if (isNearbyOrInfoQuestion(spokenText) && !originCoords) {
     await fetchGpsOrigin();
   }
@@ -637,6 +802,7 @@ async function handleCasualConversation(spokenText) {
         message: spokenText,
         history: chatHistory,
         activeRouteSummary: contextLines.join(" / "),
+        plan: subState.plan,
       }),
     });
     const data = await res.json();
@@ -845,26 +1011,29 @@ function startVoice() {
     const spoken = (finalStr || $("voiceText").textContent).trim();
     if (!spoken) return;
 
-    // 1. ステップ案内中の到着報告（「着いたよ」「次へ」）
     if (stepNavActive && isArrivalReport(spoken)) {
       $("userQueryBubble").textContent = `「${spoken}」`;
       presentStep(currentStepIndex + 1, true);
       return;
     }
 
-    // 2. 経路検索・目的地変更・乗り物変更の意図ではない場合は通常会話・周辺質問へ
     if (!isTransitIntent(spoken)) {
       await handleCasualConversation(spoken);
       return;
     }
 
-    // 3. 経路検索・ステップ伴走ナビゲーション
     const p = parseVoice(spoken);
     const changingMidway = stepNavActive && isRouteChangeRequest(spoken);
 
-    // 目的地も乗り物変更も抽出できなかった場合は、前回ルートの誤リピートを防ぎ会話へ回す
     if (!p.to && !changingMidway) {
       await handleCasualConversation(spoken);
+      return;
+    }
+
+    if (!canUseSearch()) {
+      const limitMsg = `本日の無料検索上限（${FREE_DAILY_SEARCH_LIMIT}回）に達したロボ。Plusプランなら無制限で検索できるよ♪`;
+      setCharacterState("idle", limitMsg);
+      openSubModal(limitMsg);
       return;
     }
 
@@ -992,6 +1161,14 @@ $("searchForm").onsubmit = async (e) => {
     return;
   }
 
+  if (!canUseSearch()) {
+    const limitMsg = `本日の無料検索上限（${FREE_DAILY_SEARCH_LIMIT}回）に達したロボ。Plusプランなら無制限で検索できるよ♪`;
+    setCharacterState("idle", limitMsg);
+    openSubModal(limitMsg);
+    return;
+  }
+
+  consumeSearchQuota();
   setCharacterState("thinking", `${origin}から${destination}まで、最初のステップを調べているよ♪`);
   $("emptyState").classList.add("hidden");
   $("errorState").classList.add("hidden");
@@ -1003,7 +1180,15 @@ $("searchForm").onsubmit = async (e) => {
     const res = await fetch("/api/search", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ origin, destination, includeFlight, preference, userNote, originCoords }),
+      body: JSON.stringify({
+        origin,
+        destination,
+        includeFlight,
+        preference,
+        userNote,
+        originCoords,
+        plan: subState.plan,
+      }),
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || "検索に失敗しました");
@@ -1030,28 +1215,3 @@ $("searchForm").onsubmit = async (e) => {
     $("submitBtn").disabled = false;
   }
 };
-
-// 広告バナーの閉じるボタン＆AdSense初期化
-const closeAdBtn = $("closeAdBannerBtn");
-if (closeAdBtn) {
-  closeAdBtn.onclick = () => {
-    const banner = $("bottomAdBanner");
-    if (banner) banner.classList.add("hidden");
-    document.body.classList.remove("pb-24");
-  };
-}
-
-function initAdsIfAvailable() {
-  if (typeof window.adsbygoogle === "undefined") return;
-  document.querySelectorAll("ins.adsbygoogle").forEach((ins) => {
-    if (!ins.dataset.adsbygoogleStatus) {
-      try {
-        (window.adsbygoogle = window.adsbygoogle || []).push({});
-      } catch {
-        // 広告ブロック環境等では無視
-      }
-    }
-  });
-}
-
-window.addEventListener("load", initAdsIfAvailable);

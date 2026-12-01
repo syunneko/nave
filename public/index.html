@@ -14,11 +14,19 @@
       <div class="flex items-center gap-2 min-w-0">
         <div class="stand-mini shrink-0" aria-hidden="true"></div>
         <h1 class="text-base font-extrabold text-slate-900 truncate">Transit AI</h1>
+        <span id="planBadge" class="shrink-0 text-[11px] font-extrabold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200">
+          無料プラン
+        </span>
       </div>
 
-      <button type="button" id="openSettingsBtn" class="shrink-0 px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 transition">
-        ⚙️ 設定
-      </button>
+      <div class="flex items-center gap-2 shrink-0">
+        <button type="button" id="openSubBtn" class="px-3 py-1.5 rounded-xl text-xs font-extrabold bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white shadow-xs transition">
+          💎 サブスク
+        </button>
+        <button type="button" id="openSettingsBtn" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 transition">
+          ⚙️ 設定
+        </button>
+      </div>
     </div>
 
     <!-- モード切替タブ（音声画面 / 入力画面） -->
@@ -38,7 +46,7 @@
     <!-- 左カラム：音声モード画面 / 入力モード画面 -->
     <section class="lg:col-span-5 lg:sticky lg:top-28">
 
-      <!-- ① 音声モード専用画面（キャラを前面に大きくアピール） -->
+      <!-- ① 音声モード専用画面 -->
       <div id="voiceScreen" class="relative overflow-hidden bg-gradient-to-b from-sky-100/90 via-indigo-50/60 to-white border border-sky-200/90 rounded-3xl px-4 pt-4 pb-5 sm:p-6 shadow-md text-center space-y-3 sm:space-y-4">
         <div class="flex items-center justify-between text-[11px] relative z-10">
           <span id="settingsSummaryVoice" class="font-bold text-slate-700 bg-white/90 border border-slate-200 px-2.5 py-1 rounded-full shadow-2xs">✈️ 使う ／ ⚡ 一番早い</span>
@@ -57,7 +65,7 @@
         <!-- キャラクターセリフ吹き出し -->
         <div class="relative z-10 bg-white/95 border-2 border-sky-200 rounded-2xl px-4 py-3 sm:p-3.5 shadow-xs">
           <p id="charBubble" class="text-base sm:text-base font-extrabold text-slate-800 leading-relaxed">
-            こんにちは〜！行きたい場所を話しかけてねっ！
+            ピピッ♪ ぼくナビロボ！おしゃべりも経路案内も任せてね！
           </p>
         </div>
 
@@ -109,7 +117,7 @@
 
           <div>
             <label for="userNote" class="block text-xs font-bold text-slate-700 mb-1">追加の要望（任意）</label>
-            <input type="text" id="userNote" placeholder="例：荷物が多い、雨に濡れたくない" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-base focus:outline-none focus:bg-white focus:border-sky-500" />
+            <input type="text" id="userNote" placeholder="例：荷物が多い、バスで向かいたい" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-base focus:outline-none focus:bg-white focus:border-sky-500" />
           </div>
 
           <div class="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-700 text-center">
@@ -127,7 +135,7 @@
     <section id="resultsSection" class="lg:col-span-7 space-y-4">
       <div id="emptyState" class="hidden lg:block bg-white border border-dashed border-slate-300 rounded-3xl p-6 text-center space-y-1.5">
         <p class="text-slate-700 font-bold text-xs sm:text-sm">話しかけるか入力して検索すると、ここにルートが表示されるよ！</p>
-        <p class="text-slate-500 text-[11px]">例：「今いるところから東京駅まで一番早いルートは？」</p>
+        <p class="text-slate-500 text-[11px]">例：「今いるところから東京駅に行くのを手伝って」</p>
       </div>
 
       <div id="loadingState" class="hidden bg-white border border-slate-200 rounded-3xl p-8 text-center space-y-3">
@@ -179,6 +187,55 @@
       </div>
     </section>
   </main>
+
+  <!-- サブスクリプション管理モーダル -->
+  <div id="subModal" class="hidden fixed inset-0 z-40 bg-slate-900/55 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-white border border-slate-200 rounded-3xl w-full max-w-lg p-5 sm:p-6 shadow-xl space-y-5 max-h-[90vh] overflow-y-auto">
+      <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+        <div>
+          <h2 class="text-base font-extrabold text-slate-900">💎 ナビロボ サブスクリプション</h2>
+          <p id="subUsageText" class="text-xs text-slate-500 mt-0.5">本日の利用状況を確認中...</p>
+        </div>
+        <button type="button" id="closeSubBtn" class="px-2.5 py-1 rounded-lg text-xs font-bold text-slate-500 hover:bg-slate-100">✕ 閉じる</button>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+        <!-- 無料プラン -->
+        <div class="border-2 border-slate-200 rounded-2xl p-4 space-y-3 bg-slate-50/60">
+          <div class="flex items-center justify-between">
+            <span class="text-sm font-extrabold text-slate-900">無料プラン</span>
+            <span class="text-xs font-extrabold text-slate-600">¥0 / 月</span>
+          </div>
+          <ul class="text-xs text-slate-700 space-y-1.5">
+            <li>・経路検索：1日 10回まで</li>
+            <li>・通常会話：1日 30回まで</li>
+            <li>・ステップ伴走ナビ・音声読み上げ</li>
+          </ul>
+          <button type="button" id="selectFreePlanBtn" class="w-full py-2.5 rounded-xl text-xs font-extrabold border border-slate-300 bg-white hover:bg-slate-100 text-slate-800 transition">
+            無料プランにする
+          </button>
+        </div>
+
+        <!-- Plus プラン -->
+        <div class="border-2 border-amber-400 rounded-2xl p-4 space-y-3 bg-gradient-to-b from-amber-50/80 to-white shadow-xs">
+          <div class="flex items-center justify-between">
+            <span class="text-sm font-extrabold text-amber-900">✨ ナビロボ Plus</span>
+            <span class="text-xs font-extrabold text-amber-800">¥480 / 月</span>
+          </div>
+          <ul class="text-xs text-slate-800 space-y-1.5 font-medium">
+            <li>・経路検索＆ステップ案内：<strong>無制限</strong></li>
+            <li>・通常会話・周辺質問：<strong>無制限</strong></li>
+            <li>・連続会話＆途中変更フル対応</li>
+          </ul>
+          <button type="button" id="selectPlusPlanBtn" class="w-full py-2.5 rounded-xl text-xs font-extrabold bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white shadow-xs transition">
+            Plusプランを開始する
+          </button>
+        </div>
+      </div>
+
+      <p id="subFeedback" class="text-xs font-bold text-center text-emerald-700 hidden"></p>
+    </div>
+  </div>
 
   <!-- 別画面：検索・音声設定モーダル -->
   <div id="settingsModal" class="hidden fixed inset-0 z-40 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
