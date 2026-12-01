@@ -14,12 +14,12 @@
       <div class="flex items-center gap-2 min-w-0">
         <div class="stand-mini shrink-0" aria-hidden="true"></div>
         <h1 class="text-base font-extrabold text-slate-900 truncate">Transit AI</h1>
-        <span id="planBadge" class="shrink-0 text-[11px] font-extrabold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200">
+        <button type="button" id="planBadge" class="shrink-0 text-[11px] font-extrabold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200 hover:bg-slate-200 transition">
           無料プラン
-        </span>
+        </button>
       </div>
 
-      <div class="flex items-center gap-2 shrink-0">
+      <div class="flex items-center gap-1.5 shrink-0">
         <button type="button" id="openSubBtn" class="px-3 py-1.5 rounded-xl text-xs font-extrabold bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white shadow-xs transition">
           💎 サブスク
         </button>
@@ -189,7 +189,7 @@
   </main>
 
   <!-- サブスクリプション管理モーダル -->
-  <div id="subModal" class="hidden fixed inset-0 z-40 bg-slate-900/55 backdrop-blur-xs flex items-center justify-center p-4">
+  <div id="subModal" class="hidden fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-xs flex items-center justify-center p-4">
     <div class="bg-white border border-slate-200 rounded-3xl w-full max-w-lg p-5 sm:p-6 shadow-xl space-y-5 max-h-[90vh] overflow-y-auto">
       <div class="flex items-center justify-between border-b border-slate-100 pb-3">
         <div>
@@ -211,7 +211,7 @@
             <li>・通常会話：1日 30回まで</li>
             <li>・ステップ伴走ナビ・音声読み上げ</li>
           </ul>
-          <button type="button" id="selectFreePlanBtn" class="w-full py-2.5 rounded-xl text-xs font-extrabold border border-slate-300 bg-white hover:bg-slate-100 text-slate-800 transition">
+          <button type="button" id="selectFreePlanBtn" class="w-full py-2.5 rounded-xl text-xs font-extrabold border border-slate-300 bg-white hover:bg-slate-100 disabled:opacity-50 text-slate-800 transition">
             無料プランにする
           </button>
         </div>
@@ -227,7 +227,7 @@
             <li>・通常会話・周辺質問：<strong>無制限</strong></li>
             <li>・連続会話＆途中変更フル対応</li>
           </ul>
-          <button type="button" id="selectPlusPlanBtn" class="w-full py-2.5 rounded-xl text-xs font-extrabold bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white shadow-xs transition">
+          <button type="button" id="selectPlusPlanBtn" class="w-full py-2.5 rounded-xl text-xs font-extrabold bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 disabled:opacity-60 text-white shadow-xs transition">
             Plusプランを開始する
           </button>
         </div>
@@ -289,6 +289,6 @@
     </div>
   </div>
 
-  <script src="./app.js"></script>
+  <script src="./app.js?v=20261201"></script>
 </body>
 </html>

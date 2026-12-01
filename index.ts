@@ -20,6 +20,46 @@ type LatLng = [number, number];
 type TransportMode = "train" | "bus" | "walk" | "flight";
 type SubscriptionPlan = "free" | "plus";
 
+interface UserSubscriptionRecord {
+  plan: SubscriptionPlan;
+  date: string;
+  searchCount: number;
+  chatCount: number;
+}
+
+const userSubscriptions = new Map<string, UserSubscriptionRecord>();
+const FREE_SEARCH_LIMIT = 10;
+const FREE_CHAT_LIMIT = 30;
+
+function todayKey(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+}
+
+function getUserSub(userId = "guest_user", clientPlan?: SubscriptionPlan): UserSubscriptionRecord {
+  const today = todayKey();
+  const existing = userSubscriptions.get(userId);
+  if (!existing) {
+    const initial: UserSubscriptionRecord = {
+      plan: clientPlan === "plus" ? "plus" : "free",
+      date: today,
+      searchCount: 0,
+      chatCount: 0,
+    };
+    userSubscriptions.set(userId, initial);
+    return initial;
+  }
+  if (existing.date !== today) {
+    existing.date = today;
+    existing.searchCount = 0;
+    existing.chatCount = 0;
+  }
+  if (clientPlan === "plus") {
+    existing.plan = "plus";
+  }
+  return existing;
+}
+
 interface ChatTurn {
   role: "user" | "assistant";
   text: string;
@@ -549,33 +589,60 @@ function buildFallbackExplanation(
   ].join("\n");
 }
 
+app.get("/api/subscription/status", (req, res) => {
+  const userId = String(req.query.userId || "guest_user");
+  const sub = getUserSub(userId);
+  res.json({
+    ...sub,
+    searchLimit: FREE_SEARCH_LIMIT,
+    chatLimit: FREE_CHAT_LIMIT,
+  });
+});
+
 app.post("/api/subscription/activate", (req, res) => {
-  const { plan } = (req.body || {}) as { plan?: SubscriptionPlan };
+  const { userId = "guest_user", plan } = (req.body || {}) as {
+    userId?: string;
+    plan?: SubscriptionPlan;
+  };
   const selectedPlan: SubscriptionPlan = plan === "plus" ? "plus" : "free";
 
-  // 本番で Stripe Checkout を使う場合は環境変数 STRIPE_PLUS_CHECKOUT_URL を設定してリダイレクト可能
   if (selectedPlan === "plus" && process.env.STRIPE_PLUS_CHECKOUT_URL) {
     res.json({ plan: selectedPlan, checkoutUrl: process.env.STRIPE_PLUS_CHECKOUT_URL });
     return;
   }
 
-  res.json({ plan: selectedPlan, active: true });
+  const sub = getUserSub(userId);
+  sub.plan = selectedPlan;
+  res.json({ ...sub, active: true });
 });
 
 app.post("/api/chat", async (req, res) => {
   try {
     const {
+      userId = "guest_user",
       message,
       history = [],
       activeRouteSummary = "",
       apiKey,
+      plan,
     } = req.body as {
+      userId?: string;
       message?: string;
       history?: ChatTurn[];
       activeRouteSummary?: string;
       apiKey?: string;
       plan?: SubscriptionPlan;
     };
+
+    const sub = getUserSub(userId, plan);
+    if (sub.plan !== "plus" && sub.chatCount >= FREE_CHAT_LIMIT) {
+      res.status(402).json({
+        error: `本日の無料会話上限（${FREE_CHAT_LIMIT}回）に達しました。Plusプランへアップグレードすると無制限でお話しできます。`,
+        upgradeRequired: true,
+      });
+      return;
+    }
+    sub.chatCount += 1;
 
     const cleanMessage = (message || "").trim();
     if (!cleanMessage) {
@@ -639,6 +706,7 @@ app.post("/api/chat", async (req, res) => {
 app.post("/api/search", async (req, res) => {
   try {
     const {
+      userId = "guest_user",
       origin,
       destination,
       preference,
@@ -646,7 +714,9 @@ app.post("/api/search", async (req, res) => {
       apiKey,
       originCoords,
       includeFlight,
+      plan,
     } = req.body as {
+      userId?: string;
       origin: string;
       destination: string;
       preference: Preference;
@@ -656,6 +726,16 @@ app.post("/api/search", async (req, res) => {
       includeFlight?: boolean;
       plan?: SubscriptionPlan;
     };
+
+    const sub = getUserSub(userId, plan);
+    if (sub.plan !== "plus" && sub.searchCount >= FREE_SEARCH_LIMIT) {
+      res.status(402).json({
+        error: `本日の無料検索上限（${FREE_SEARCH_LIMIT}回）に達しました。Plusプランへアップグレードすると無制限で検索できます。`,
+        upgradeRequired: true,
+      });
+      return;
+    }
+    sub.searchCount += 1;
 
     const effectiveApiKey = (apiKey || process.env.GEMINI_API_KEY || "").trim();
     const useFlight = includeFlight !== false;

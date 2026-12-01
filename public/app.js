@@ -35,6 +35,22 @@ function getTodayKey() {
   return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
 }
 
+function getOrCreateUserId() {
+  const key = "transit_ai_user_id_v1";
+  try {
+    let uid = localStorage.getItem(key);
+    if (!uid) {
+      uid = `u_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+      localStorage.setItem(key, uid);
+    }
+    return uid;
+  } catch {
+    return "guest_user";
+  }
+}
+
+const currentUserId = getOrCreateUserId();
+
 function loadSubscriptionState() {
   const today = getTodayKey();
   try {
@@ -111,10 +127,10 @@ function renderSubscriptionUI() {
   if (badge) {
     if (isPlusMember()) {
       badge.textContent = "✨ Plus会員";
-      badge.className = "shrink-0 text-[11px] font-extrabold px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300";
+      badge.className = "shrink-0 text-[11px] font-extrabold px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300 transition";
     } else {
-      badge.textContent = "無料プラン";
-      badge.className = "shrink-0 text-[11px] font-extrabold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200";
+      badge.textContent = `無料 (${subState.searchCount}/${FREE_DAILY_SEARCH_LIMIT})`;
+      badge.className = "shrink-0 text-[11px] font-extrabold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200 hover:bg-slate-200 transition";
     }
   }
 
@@ -136,6 +152,28 @@ function renderSubscriptionUI() {
   }
 }
 
+async function syncSubscriptionWithServer() {
+  // Stripe Checkout からの戻りURL (?checkout=success) 対応
+  const params = new URLSearchParams(window.location.search);
+  if (params.get("checkout") === "success") {
+    subState.plan = "plus";
+    saveSubscriptionState();
+    window.history.replaceState({}, "", window.location.pathname);
+  }
+
+  try {
+    const res = await fetch(`/api/subscription/status?userId=${encodeURIComponent(currentUserId)}`);
+    if (!res.ok) return;
+    const data = await res.json();
+    if (data?.plan === "plus") {
+      subState.plan = "plus";
+      saveSubscriptionState();
+    }
+  } catch {
+    // オフライン時はローカル状態を維持
+  }
+}
+
 function openSubModal(noticeMsg = "") {
   renderSubscriptionUI();
   const fb = $("subFeedback");
@@ -148,50 +186,66 @@ function openSubModal(noticeMsg = "") {
       fb.classList.add("hidden");
     }
   }
-  $("subModal").classList.remove("hidden");
+  const modal = $("subModal");
+  if (modal) modal.classList.remove("hidden");
 }
 
 function closeSubModal() {
-  $("subModal").classList.add("hidden");
+  const modal = $("subModal");
+  if (modal) modal.classList.add("hidden");
 }
 
-$("openSubBtn").onclick = () => openSubModal("");
-$("closeSubBtn").onclick = closeSubModal;
+if ($("openSubBtn")) $("openSubBtn").onclick = () => openSubModal("");
+if ($("planBadge")) $("planBadge").onclick = () => openSubModal("");
+if ($("closeSubBtn")) $("closeSubBtn").onclick = closeSubModal;
 
-$("selectFreePlanBtn").onclick = () => {
-  subState.plan = "free";
-  saveSubscriptionState();
-  const fb = $("subFeedback");
-  if (fb) {
-    fb.textContent = "無料プランに切り替えました。";
-    fb.classList.remove("hidden");
-  }
-};
-
-$("selectPlusPlanBtn").onclick = async () => {
-  try {
-    const res = await fetch("/api/subscription/activate", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ plan: "plus" }),
-    });
-    const data = await res.json();
-    if (data?.checkoutUrl) {
-      window.location.href = data.checkoutUrl;
-      return;
+if ($("selectFreePlanBtn")) {
+  $("selectFreePlanBtn").onclick = async () => {
+    try {
+      await fetch("/api/subscription/activate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: currentUserId, plan: "free" }),
+      });
+    } catch {
+      // 無視
     }
-  } catch {
-    // ローカル/デモ環境では即時反映
-  }
-  subState.plan = "plus";
-  saveSubscriptionState();
-  const fb = $("subFeedback");
-  if (fb) {
-    fb.textContent = "✨ ナビロボ Plus が有効になりました！検索・会話が無制限で使えます。";
-    fb.classList.remove("hidden");
-  }
-  setCharacterState("idle", "ピピッ♪ Plusプランありがとうロボ！たくさんお出かけしようね♪");
-};
+    subState.plan = "free";
+    saveSubscriptionState();
+    const fb = $("subFeedback");
+    if (fb) {
+      fb.textContent = "無料プランに切り替えました。";
+      fb.classList.remove("hidden");
+    }
+  };
+}
+
+if ($("selectPlusPlanBtn")) {
+  $("selectPlusPlanBtn").onclick = async () => {
+    try {
+      const res = await fetch("/api/subscription/activate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: currentUserId, plan: "plus" }),
+      });
+      const data = await res.json();
+      if (data?.checkoutUrl) {
+        window.location.href = data.checkoutUrl;
+        return;
+      }
+    } catch {
+      // デモ環境ではそのまま有効化
+    }
+    subState.plan = "plus";
+    saveSubscriptionState();
+    const fb = $("subFeedback");
+    if (fb) {
+      fb.textContent = "✨ ナビロボ Plus が有効になりました！検索・会話が無制限で使えます。";
+      fb.classList.remove("hidden");
+    }
+    setCharacterState("idle", "ピピッ♪ Plusプランありがとうロボ！たくさんお出かけしようね♪");
+  };
+}
 
 let searchSettings = {
   includeFlight: true,
@@ -572,6 +626,7 @@ $("saveSettingsBtn").onclick = () => {
 resolveCharSpriteImage();
 updateSettingsSummary();
 renderSubscriptionUI();
+syncSubscriptionWithServer();
 setCharacterState("idle", "ピピッ♪ ぼくナビロボ！おしゃべりも経路案内も任せてね！");
 
 function sayShortPhrase(phrase, continueListeningAfter = false) {
@@ -799,6 +854,7 @@ async function handleCasualConversation(spokenText) {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
+        userId: currentUserId,
         message: spokenText,
         history: chatHistory,
         activeRouteSummary: contextLines.join(" / "),
@@ -1181,6 +1237,7 @@ $("searchForm").onsubmit = async (e) => {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
+        userId: currentUserId,
         origin,
         destination,
         includeFlight,
