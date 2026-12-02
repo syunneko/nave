@@ -25,10 +25,11 @@ let currentStepIndex = 0;
 // 通常会話の履歴（直近のやり取りを保持）
 let chatHistory = [];
 
-// サブスクリプション状態（ブラウザ保存 + サーバー同期）
+// サブスクリプション状態（サーバー側の確定ステータスと同期）
 const SUB_STORAGE_KEY = "transit_ai_sub_state_v1";
-const FREE_DAILY_SEARCH_LIMIT = 10;
-const FREE_DAILY_CHAT_LIMIT = 30;
+let freeSearchLimit = 10;
+let freeChatLimit = 30;
+let stripeEnabled = false;
 
 function getTodayKey() {
   const d = new Date();
@@ -93,7 +94,7 @@ function canUseSearch() {
     subState.searchCount = 0;
     subState.chatCount = 0;
   }
-  return subState.searchCount < FREE_DAILY_SEARCH_LIMIT;
+  return subState.searchCount < freeSearchLimit;
 }
 
 function consumeSearchQuota() {
@@ -109,7 +110,7 @@ function canUseChat() {
     subState.searchCount = 0;
     subState.chatCount = 0;
   }
-  return subState.chatCount < FREE_DAILY_CHAT_LIMIT;
+  return subState.chatCount < freeChatLimit;
 }
 
 function consumeChatQuota() {
@@ -129,7 +130,7 @@ function renderSubscriptionUI() {
       badge.textContent = "✨ Plus会員";
       badge.className = "shrink-0 text-[11px] font-extrabold px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300 transition";
     } else {
-      badge.textContent = `無料 (${subState.searchCount}/${FREE_DAILY_SEARCH_LIMIT})`;
+      badge.textContent = `無料 (${subState.searchCount}/${freeSearchLimit})`;
       badge.className = "shrink-0 text-[11px] font-extrabold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200 hover:bg-slate-200 transition";
     }
   }
@@ -138,14 +139,20 @@ function renderSubscriptionUI() {
     if (isPlusMember()) {
       usageText.textContent = "現在：✨ ナビロボ Plus（検索・会話ともに無制限）";
     } else {
-      usageText.textContent = `現在：無料プラン（本日の検索 ${subState.searchCount}/${FREE_DAILY_SEARCH_LIMIT}回 ・ 会話 ${subState.chatCount}/${FREE_DAILY_CHAT_LIMIT}回）`;
+      usageText.textContent = `現在：無料プラン（本日の検索 ${subState.searchCount}/${freeSearchLimit}回 ・ 会話 ${subState.chatCount}/${freeChatLimit}回）`;
     }
   }
 
   if (freeBtn) {
-    freeBtn.disabled = !isPlusMember();
-    freeBtn.textContent = !isPlusMember() ? "現在のプラン" : "無料プランに戻す";
+    if (!isPlusMember()) {
+      freeBtn.disabled = true;
+      freeBtn.textContent = "現在のプラン";
+    } else {
+      freeBtn.disabled = false;
+      freeBtn.textContent = stripeEnabled ? "契約管理・解約（ポータル）" : "無料プランに戻す";
+    }
   }
+
   if (plusBtn) {
     plusBtn.disabled = isPlusMember();
     plusBtn.textContent = isPlusMember() ? "✨ Plusプラン利用中" : "Plusプランを開始する";
@@ -154,9 +161,21 @@ function renderSubscriptionUI() {
 
 async function syncSubscriptionWithServer() {
   const params = new URLSearchParams(window.location.search);
-  if (params.get("checkout") === "success") {
-    subState.plan = "plus";
-    saveSubscriptionState();
+  const checkoutStatus = params.get("checkout");
+  const sessionId = params.get("session_id");
+
+  if (checkoutStatus === "success" && sessionId) {
+    try {
+      await fetch("/api/subscription/verify-session", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: currentUserId, sessionId }),
+      });
+    } catch {
+      // 無視
+    }
+    window.history.replaceState({}, "", window.location.pathname);
+  } else if (checkoutStatus === "cancel") {
     window.history.replaceState({}, "", window.location.pathname);
   }
 
@@ -164,27 +183,40 @@ async function syncSubscriptionWithServer() {
     const res = await fetch(`/api/subscription/status?userId=${encodeURIComponent(currentUserId)}`);
     if (!res.ok) return;
     const data = await res.json();
-    if (data?.plan === "plus") {
-      subState.plan = "plus";
-      saveSubscriptionState();
+    subState.plan = data.plan === "plus" ? "plus" : "free";
+    if (typeof data.searchCount === "number") subState.searchCount = data.searchCount;
+    if (typeof data.chatCount === "number") subState.chatCount = data.chatCount;
+    if (typeof data.searchLimit === "number") freeSearchLimit = data.searchLimit;
+    if (typeof data.chatLimit === "number") freeChatLimit = data.chatLimit;
+    stripeEnabled = Boolean(data.stripeEnabled);
+    saveSubscriptionState();
+
+    if (checkoutStatus === "success" && subState.plan === "plus") {
+      setCharacterState("idle", "ピピッ♪ Plusプランの登録が完了したロボ！無制限で案内するね♪");
     }
   } catch {
-    // オフライン時はローカル状態を維持
+    // オフライン時はローカル表示を維持
   }
+}
+
+function showSubFeedback(msg, isError = false) {
+  const fb = $("subFeedback");
+  if (!fb) return;
+  if (!msg) {
+    fb.textContent = "";
+    fb.classList.add("hidden");
+    return;
+  }
+  fb.textContent = msg;
+  fb.className = isError
+    ? "text-xs font-bold text-center text-rose-700"
+    : "text-xs font-bold text-center text-emerald-700";
+  fb.classList.remove("hidden");
 }
 
 function openSubModal(noticeMsg = "") {
   renderSubscriptionUI();
-  const fb = $("subFeedback");
-  if (fb) {
-    if (noticeMsg) {
-      fb.textContent = noticeMsg;
-      fb.classList.remove("hidden");
-    } else {
-      fb.textContent = "";
-      fb.classList.add("hidden");
-    }
-  }
+  showSubFeedback(noticeMsg, false);
   const modal = $("subModal");
   if (modal) modal.classList.remove("hidden");
 }
@@ -200,6 +232,31 @@ if ($("closeSubBtn")) $("closeSubBtn").onclick = closeSubModal;
 
 if ($("selectFreePlanBtn")) {
   $("selectFreePlanBtn").onclick = async () => {
+    if (!isPlusMember()) return;
+
+    if (stripeEnabled) {
+      try {
+        $("selectFreePlanBtn").disabled = true;
+        const res = await fetch("/api/subscription/portal", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ userId: currentUserId }),
+        });
+        const data = await res.json();
+        if (data?.url) {
+          window.location.href = data.url;
+          return;
+        }
+        showSubFeedback(data?.error || "契約管理画面を開けませんでした。", true);
+      } catch {
+        showSubFeedback("通信エラーが発生しました。", true);
+      } finally {
+        renderSubscriptionUI();
+      }
+      return;
+    }
+
+    // テストモード時のフォールバック切替
     try {
       await fetch("/api/subscription/activate", {
         method: "POST",
@@ -211,38 +268,44 @@ if ($("selectFreePlanBtn")) {
     }
     subState.plan = "free";
     saveSubscriptionState();
-    const fb = $("subFeedback");
-    if (fb) {
-      fb.textContent = "無料プランに切り替えました。";
-      fb.classList.remove("hidden");
-    }
+    showSubFeedback("無料プランに切り替えました。");
   };
 }
 
 if ($("selectPlusPlanBtn")) {
   $("selectPlusPlanBtn").onclick = async () => {
+    if (isPlusMember()) return;
+    const btn = $("selectPlusPlanBtn");
+    btn.disabled = true;
+    btn.textContent = "準備中...";
+
     try {
-      const res = await fetch("/api/subscription/activate", {
+      const res = await fetch("/api/subscription/checkout", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userId: currentUserId, plan: "plus" }),
+        body: JSON.stringify({ userId: currentUserId }),
       });
       const data = await res.json();
+
       if (data?.checkoutUrl) {
         window.location.href = data.checkoutUrl;
         return;
       }
+
+      if (data?.plan === "plus") {
+        subState.plan = "plus";
+        saveSubscriptionState();
+        showSubFeedback("✨ ナビロボ Plus（テストモード）が有効になりました！検索・会話が無制限で使えます。");
+        setCharacterState("idle", "ピピッ♪ Plusプランありがとうロボ！たくさんお出かけしようね♪");
+        return;
+      }
+
+      showSubFeedback(data?.error || "決済画面を開けませんでした。", true);
     } catch {
-      // デモ環境ではそのまま有効化
+      showSubFeedback("決済画面を開けませんでした。時間をおいて再度お試しください。", true);
+    } finally {
+      renderSubscriptionUI();
     }
-    subState.plan = "plus";
-    saveSubscriptionState();
-    const fb = $("subFeedback");
-    if (fb) {
-      fb.textContent = "✨ ナビロボ Plus が有効になりました！検索・会話が無制限で使えます。";
-      fb.classList.remove("hidden");
-    }
-    setCharacterState("idle", "ピピッ♪ Plusプランありがとうロボ！たくさんお出かけしようね♪");
   };
 }
 
@@ -816,7 +879,7 @@ function isTransitIntent(text) {
 
 async function handleCasualConversation(spokenText) {
   if (!canUseChat()) {
-    const limitMsg = `本日の無料会話上限（${FREE_DAILY_CHAT_LIMIT}回）に達したロボ。Plusプランなら無制限でお話しできるよ♪`;
+    const limitMsg = `本日の無料会話上限（${freeChatLimit}回）に達したロボ。Plusプランなら無制限でお話しできるよ♪`;
     setCharacterState("idle", limitMsg);
     openSubModal(limitMsg);
     return;
@@ -854,10 +917,22 @@ async function handleCasualConversation(spokenText) {
         message: spokenText,
         history: chatHistory,
         activeRouteSummary: contextLines.join(" / "),
-        plan: subState.plan,
       }),
     });
     const data = await res.json();
+
+    if (res.status === 402 || data?.upgradeRequired) {
+      const limitMsg = data?.error || `本日の無料会話上限（${freeChatLimit}回）に達したロボ。Plusプランなら無制限でお話しできるよ♪`;
+      setCharacterState("idle", limitMsg);
+      openSubModal(limitMsg);
+      return;
+    }
+
+    if (data?.usage && typeof data.usage.chatCount === "number") {
+      subState.chatCount = data.usage.chatCount;
+      saveSubscriptionState();
+    }
+
     const reply = (data.reply || "ピピッ♪ お話しできて嬉しいロボ！").trim();
 
     chatHistory.push({ role: "user", text: spokenText });
@@ -1083,7 +1158,7 @@ function startVoice() {
     }
 
     if (!canUseSearch()) {
-      const limitMsg = `本日の無料検索上限（${FREE_DAILY_SEARCH_LIMIT}回）に達したロボ。Plusプランなら無制限で検索できるよ♪`;
+      const limitMsg = `本日の無料検索上限（${freeSearchLimit}回）に達したロボ。Plusプランなら無制限で検索できるよ♪`;
       setCharacterState("idle", limitMsg);
       openSubModal(limitMsg);
       return;
@@ -1214,7 +1289,7 @@ $("searchForm").onsubmit = async (e) => {
   }
 
   if (!canUseSearch()) {
-    const limitMsg = `本日の無料検索上限（${FREE_DAILY_SEARCH_LIMIT}回）に達したロボ。Plusプランなら無制限で検索できるよ♪`;
+    const limitMsg = `本日の無料検索上限（${freeSearchLimit}回）に達したロボ。Plusプランなら無制限で検索できるよ♪`;
     setCharacterState("idle", limitMsg);
     openSubModal(limitMsg);
     return;
@@ -1240,11 +1315,24 @@ $("searchForm").onsubmit = async (e) => {
         preference,
         userNote,
         originCoords,
-        plan: subState.plan,
       }),
     });
     const data = await res.json();
+
+    if (res.status === 402 || data?.upgradeRequired) {
+      $("loadingState").classList.add("hidden");
+      const limitMsg = data?.error || `本日の無料検索上限（${freeSearchLimit}回）に達したロボ。Plusプランなら無制限で検索できるよ♪`;
+      setCharacterState("idle", limitMsg);
+      openSubModal(limitMsg);
+      return;
+    }
+
     if (!res.ok) throw new Error(data.error || "検索に失敗しました");
+
+    if (data?.usage && typeof data.usage.searchCount === "number") {
+      subState.searchCount = data.usage.searchCount;
+      saveSubscriptionState();
+    }
 
     candidates = data.candidates;
     bestId = data.bestRouteId;
