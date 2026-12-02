@@ -256,7 +256,6 @@ if ($("selectFreePlanBtn")) {
       return;
     }
 
-    // テストモード時のフォールバック切替
     try {
       await fetch("/api/subscription/activate", {
         method: "POST",
