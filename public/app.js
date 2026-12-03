@@ -654,8 +654,8 @@ async function fetchNearbyStops(lat, lng, radiusMeters = 1200) {
     const data = await res.json();
     const parsed = {
       currentTimeJst: typeof data.currentTimeJst === "string" ? data.currentTimeJst : "",
-      stations: Array.isArray(data.stations) ? data.stations : [],
-      busStops: Array.isArray(data.busStops) ? data.busStops : [],
+      stations: Array.isArray(data.stations) ? data.stations.slice(0, 1) : [],
+      busStops: Array.isArray(data.busStops) ? data.busStops.slice(0, 1) : [],
     };
     cachedNearbyStops = parsed;
     return parsed;
@@ -665,10 +665,10 @@ async function fetchNearbyStops(lat, lng, radiusMeters = 1200) {
 }
 
 function renderNearbyStopsBox(spokenText, reply, nearbyData, destText) {
-  const stations = nearbyData?.stations || [];
-  const busStops = nearbyData?.busStops || [];
+  const nearestStation = nearbyData?.stations?.[0] || null;
+  const nearestBus = nearbyData?.busStops?.[0] || null;
   const nowLabel = nearbyData?.currentTimeJst || "";
-  if (!stations.length && !busStops.length) return;
+  if (!nearestStation && !nearestBus) return;
 
   if ($("emptyState")) $("emptyState").classList.add("hidden");
   if ($("errorState")) $("errorState").classList.add("hidden");
@@ -676,59 +676,55 @@ function renderNearbyStopsBox(spokenText, reply, nearbyData, destText) {
   if ($("userQueryBubble")) $("userQueryBubble").textContent = `「${spokenText}」`;
   if ($("aiReplyLead")) $("aiReplyLead").textContent = reply;
 
-  const stationHtml = stations.length
-    ? stations
-        .map((s) => {
-          const deps = Array.isArray(s.upcomingDeparturesJst)
-            ? s.upcomingDeparturesJst.join(" / ")
-            : "";
-          return `<li class="py-1.5 border-b border-slate-100 last:border-b-0 space-y-0.5">
-            <div class="flex items-center justify-between gap-2">
-              <span class="font-bold text-slate-900">🚉 ${s.name}${
-                s.operator
-                  ? ` <span class="text-xs font-normal text-slate-500">(${s.operator})</span>`
-                  : ""
-              }</span>
-              <span class="text-xs font-extrabold text-sky-700 shrink-0">徒歩約${
-                s.walkMinutes
-              }分（${s.distanceMeters}m）</span>
-            </div>
-            <p class="text-[11px] text-slate-600">
-              乗り場着見込み <strong class="text-slate-800">${
-                s.estimatedArrivalTimeJst
-              }</strong>${deps ? ` ／ 間に合う発車目安: <strong class="text-sky-800">${deps}</strong>` : ""}
-            </p>
-          </li>`;
-        })
-        .join("")
-    : `<li class="text-xs text-slate-500 py-1">周辺（半径1.2km）に駅データが見つかりませんでした。</li>`;
+  const stationHtml = nearestStation
+    ? (() => {
+        const deps = Array.isArray(nearestStation.upcomingDeparturesJst)
+          ? nearestStation.upcomingDeparturesJst.join(" / ")
+          : "";
+        return `<div class="space-y-1">
+          <div class="flex items-center justify-between gap-2">
+            <span class="font-bold text-slate-900">🚉 ${nearestStation.name}${
+              nearestStation.operator
+                ? ` <span class="text-xs font-normal text-slate-500">(${nearestStation.operator})</span>`
+                : ""
+            }</span>
+            <span class="text-xs font-extrabold text-sky-700 shrink-0">徒歩約${
+              nearestStation.walkMinutes
+            }分（${nearestStation.distanceMeters}m）</span>
+          </div>
+          <p class="text-[11px] text-slate-600">
+            乗り場着見込み <strong class="text-slate-800">${
+              nearestStation.estimatedArrivalTimeJst
+            }</strong>${deps ? ` ／ 間に合う発車目安: <strong class="text-sky-800">${deps}</strong>` : ""}
+          </p>
+        </div>`;
+      })()
+    : `<p class="text-xs text-slate-500">近くに駅データが見つかりませんでした。</p>`;
 
-  const busHtml = busStops.length
-    ? busStops
-        .map((b) => {
-          const deps = Array.isArray(b.upcomingDeparturesJst)
-            ? b.upcomingDeparturesJst.join(" / ")
-            : "";
-          return `<li class="py-1.5 border-b border-slate-100 last:border-b-0 space-y-0.5">
-            <div class="flex items-center justify-between gap-2">
-              <span class="font-bold text-slate-900">🚌 ${b.name}${
-                b.operator
-                  ? ` <span class="text-xs font-normal text-slate-500">(${b.operator})</span>`
-                  : ""
-              }</span>
-              <span class="text-xs font-extrabold text-amber-700 shrink-0">徒歩約${
-                b.walkMinutes
-              }分（${b.distanceMeters}m）</span>
-            </div>
-            <p class="text-[11px] text-slate-600">
-              バス停着見込み <strong class="text-slate-800">${
-                b.estimatedArrivalTimeJst
-              }</strong>${deps ? ` ／ 間に合う発車目安: <strong class="text-amber-800">${deps}</strong>` : ""}
-            </p>
-          </li>`;
-        })
-        .join("")
-    : `<li class="text-xs text-slate-500 py-1">周辺（半径1.2km）にバス停データが見つかりませんでした。</li>`;
+  const busHtml = nearestBus
+    ? (() => {
+        const deps = Array.isArray(nearestBus.upcomingDeparturesJst)
+          ? nearestBus.upcomingDeparturesJst.join(" / ")
+          : "";
+        return `<div class="space-y-1">
+          <div class="flex items-center justify-between gap-2">
+            <span class="font-bold text-slate-900">🚌 ${nearestBus.name}${
+              nearestBus.operator
+                ? ` <span class="text-xs font-normal text-slate-500">(${nearestBus.operator})</span>`
+                : ""
+            }</span>
+            <span class="text-xs font-extrabold text-amber-700 shrink-0">徒歩約${
+              nearestBus.walkMinutes
+            }分（${nearestBus.distanceMeters}m）</span>
+          </div>
+          <p class="text-[11px] text-slate-600">
+            バス停着見込み <strong class="text-slate-800">${
+              nearestBus.estimatedArrivalTimeJst
+            }</strong>${deps ? ` ／ 間に合う発車目安: <strong class="text-amber-800">${deps}</strong>` : ""}
+          </p>
+        </div>`;
+      })()
+    : `<p class="text-xs text-slate-500">近くにバス停データが見つかりませんでした。</p>`;
 
   if ($("aiReplyHighlights")) {
     $("aiReplyHighlights").innerHTML = `
@@ -740,12 +736,12 @@ function renderNearbyStopsBox(spokenText, reply, nearbyData, destText) {
         }
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div class="bg-sky-50/70 border border-sky-200 rounded-2xl p-3 text-xs sm:text-sm">
-            <p class="font-extrabold text-sky-900 mb-1.5">近くの駅（到着時間＆発車目安）</p>
-            <ul>${stationHtml}</ul>
+            <p class="font-extrabold text-sky-900 mb-1.5">一番近い駅</p>
+            ${stationHtml}
           </div>
           <div class="bg-amber-50/70 border border-amber-200 rounded-2xl p-3 text-xs sm:text-sm">
-            <p class="font-extrabold text-amber-900 mb-1.5">近くのバス停（到着時間＆発車目安）</p>
-            <ul>${busHtml}</ul>
+            <p class="font-extrabold text-amber-900 mb-1.5">一番近いバス停</p>
+            ${busHtml}
           </div>
         </div>
       </div>
@@ -804,7 +800,7 @@ function extractDestinationFromNearbyQuery(text) {
   );
   if (!m || !m[1]) return "";
   return m[1]
-    .replace(/^(近くの|ちかくの|最寄りの|もよりの|駅|バス|バス停|電車|路線)\s*/g, "")
+    .replace(/^(近くの|ちかくの|最寄りの|もよりの|一番近い|いちばん近い|駅|バス|バス停|電車|路線)\s*/g, "")
     .trim();
 }
 
@@ -859,10 +855,10 @@ async function handleCasualConversation(spokenText) {
   const currentOriginBefore = $("origin") ? $("origin").value.trim() : "";
   setCharacterState(
     "thinking",
-    `「${spokenText}」だね♪ ${currentOriginBefore || "周辺"}の駅や時刻を調べているよ！`
+    `「${spokenText}」だね♪ 一番近い駅を調べているよ！`
   );
   if ($("voiceStatus")) {
-    $("voiceStatus").textContent = "ナビロボが具体的な駅名・所要時間・発車時刻を確認中...";
+    $("voiceStatus").textContent = "ナビロボが一番近い駅・所要時間・発車時刻を確認中...";
   }
 
   const isNearbyQuery = isNearbyOrInfoQuestion(spokenText);
@@ -942,7 +938,7 @@ async function handleCasualConversation(spokenText) {
     }
   } catch {
     const fallback = currentOrigin
-      ? `ピピッ♪ ${currentOrigin}からの案内だね！どこまで行くか教えてくれれば、乗れる電車やバスの目安を案内するよロボ♪`
+      ? `ピピッ♪ ${currentOrigin}から一番近い駅を案内するね！どこまで行くか教えてくれれば、乗れる電車の目安も伝えるよロボ♪`
       : "ピピッ♪ ちょっと繋がりにくかったけど、もう一回話しかけてくれると嬉しいロボ！";
     speechScript = fallback;
     setCharacterState("idle", fallback);
@@ -1028,7 +1024,7 @@ function parseVoice(text) {
         .replace(/(?:に行くのを|にいくのを|を手伝って|案内して|に変えて|に変更).*/, "")
         .trim();
       if (
-        !/^(バス|電車|でんしゃ|新幹線|しんかんせん|地下鉄|徒歩|あるき|飛行機|近く|ちかく|最寄り)$/.test(
+        !/^(バス|電車|でんしゃ|新幹線|しんかんせん|地下鉄|徒歩|あるき|飛行機|近く|ちかく|最寄り|一番近い)$/.test(
           candidateTo
         )
       ) {
@@ -1073,11 +1069,11 @@ function presentStep(stepIndex, shouldSpeakNow) {
   const isLast = stepIndex === total - 1;
 
   const shortLead = isFirst
-    ? `まずはステップ1（全${total}回）だロボ！${leg.lineName}で、${leg.boardAt}から${leg.alightAt}まで（約${leg.durationMinutes}分）向かおう。${leg.alightAt}に着いたら教えてね。`
+    ? `まずはステップ1（全${total}回）だロボ！一番近い${leg.alightAt}まで${leg.lineName}で（約${leg.durationMinutes}分）向かおう。${leg.alightAt}に着いたら教えてね。`
     : `つぎはステップ${stepIndex + 1}（全${total}回）だロボ！${leg.lineName}で、${leg.boardAt}から${leg.alightAt}まで（約${leg.durationMinutes}分）行くよ。${leg.alightAt}に着いたら教えてね。`;
 
   const bubbleMsg = isFirst
-    ? `まずは「${leg.alightAt}」まで行こう♪ 着いたら教えてね！`
+    ? `まずは一番近い「${leg.alightAt}」まで行こう♪ 着いたら教えてね！`
     : `次は「${leg.alightAt}」まで♪ 着いたら教えてね！`;
 
   if ($("aiReplyLead")) $("aiReplyLead").textContent = shortLead;
@@ -1195,13 +1191,13 @@ function startVoice() {
       return;
     }
 
-    if ($("voiceStatus")) $("voiceStatus").textContent = "ナビロボがルートを調べているよ...";
+    if ($("voiceStatus")) $("voiceStatus").textContent = "ナビロボが一番近い駅を調べて案内中...";
     const helpMode = isStepHelpRequest(spoken);
 
     if (changingMidway) {
       setCharacterState("thinking", "了解ロボ♪ 条件を変えて、ステップ1から調べ直すね！");
     } else {
-      setCharacterState("thinking", `「${spoken}」だね。近くの駅も特定して調べるロボ♪`);
+      setCharacterState("thinking", `「${spoken}」だね。一番近い駅を軸に調べるロボ♪`);
     }
 
     if (p.to && $("destination")) $("destination").value = p.to;
@@ -1352,7 +1348,7 @@ if ($("searchForm")) {
 
     setCharacterState(
       "thinking",
-      `${origin || "現在地"}周辺の駅を確認して、${destination || "目的地"}までの最初のステップを調べているよ♪`
+      `一番近い駅を確認して、${destination || "目的地"}までの最初のステップを調べているよ♪`
     );
     if ($("emptyState")) $("emptyState").classList.add("hidden");
     if ($("errorState")) $("errorState").classList.add("hidden");
