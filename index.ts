@@ -601,6 +601,12 @@ function guessConcreteStationFromOriginText(origin: string): {
   };
 }
 
+function isFarDestination(destination: string): boolean {
+  return /(大阪|京都|神戸|奈良|兵庫|滋賀|和歌山|東京|新宿|渋谷|品川|横浜|千葉|埼玉|名古屋|愛知|静岡|広島|岡山|高松|松山|高知|熊本|鹿児島|長崎|大分|宮崎|佐賀|札幌|北海道|仙台|宮城|沖縄|那覇)/.test(
+    destination
+  );
+}
+
 function buildFallbackRoutes(
   origin: string,
   destination: string,
@@ -631,6 +637,131 @@ function buildFallbackRoutes(
 
   const concreteBusStop = topBus?.name || guessed.busStopName;
   const concreteBusWalkMin = topBus?.walkMinutes ?? 4;
+
+  if (isFarDestination(toLabel)) {
+    const startStation = concreteStation === "博多駅" ? "博多駅" : concreteStation;
+
+    const toHakataLegs: RouteLeg[] = [
+      {
+        mode: "walk",
+        lineName: "徒歩移動",
+        durationMinutes: concreteWalkMin,
+        boardAt: fromLabel,
+        alightAt: startStation,
+        note: nextDepText,
+      },
+    ];
+
+    if (startStation !== "博多駅") {
+      toHakataLegs.push({
+        mode: "train",
+        lineName: concreteLine,
+        durationMinutes: 15,
+        boardAt: startStation,
+        alightAt: "博多駅",
+        note: "博多駅で下車します",
+      });
+    }
+
+    const shinkansenRoute: RouteCandidate = {
+      routeId: "A",
+      summary: `${startStation}から博多駅経由で${toLabel}へ（新幹線）`,
+      durationMinutes: concreteWalkMin + (startStation === "博多駅" ? 150 : 165),
+      fareYen: 15500,
+      transfers: startStation === "博多駅" ? 0 : 1,
+      legs: [
+        ...toHakataLegs,
+        {
+          mode: "train",
+          lineName: "山陽新幹線",
+          durationMinutes: 150,
+          boardAt: "博多駅",
+          alightAt: `${toLabel}エリア（新大阪駅など）`,
+          note: "博多駅から新幹線に乗ります",
+        },
+      ],
+    };
+
+    const altRoute: RouteCandidate = includeFlight
+      ? {
+          routeId: "B",
+          summary: `${startStation}から福岡空港経由で${toLabel}へ（飛行機）`,
+          durationMinutes: concreteWalkMin + 120,
+          fareYen: 13800,
+          transfers: 1,
+          legs: [
+            {
+              mode: "walk",
+              lineName: "徒歩移動",
+              durationMinutes: concreteWalkMin,
+              boardAt: fromLabel,
+              alightAt: startStation,
+              note: `${startStation}へ向かいます`,
+            },
+            {
+              mode: "train",
+              lineName: "福岡市地下鉄線",
+              durationMinutes: 20,
+              boardAt: startStation,
+              alightAt: "福岡空港駅",
+              note: "福岡空港駅で下車します",
+            },
+            {
+              mode: "flight",
+              lineName: "国内線フライト",
+              durationMinutes: 75,
+              boardAt: "福岡空港",
+              alightAt: `${toLabel}エリア空港`,
+              note: "搭乗手続きを確認してください",
+            },
+          ],
+        }
+      : {
+          routeId: "B",
+          summary: `${concreteBusStop}から博多駅経由で${toLabel}へ（バス＋新幹線）`,
+          durationMinutes: concreteBusWalkMin + 170,
+          fareYen: 15500,
+          transfers: 1,
+          legs: [
+            {
+              mode: "walk",
+              lineName: "徒歩移動",
+              durationMinutes: concreteBusWalkMin,
+              boardAt: fromLabel,
+              alightAt: concreteBusStop,
+              note: `${concreteBusStop}へ向かいます`,
+            },
+            {
+              mode: "bus",
+              lineName: "路線バス",
+              durationMinutes: 20,
+              boardAt: concreteBusStop,
+              alightAt: "博多駅",
+              note: "博多駅で下車します",
+            },
+            {
+              mode: "train",
+              lineName: "山陽新幹線",
+              durationMinutes: 150,
+              boardAt: "博多駅",
+              alightAt: `${toLabel}エリア（新大阪駅など）`,
+              note: "博多駅から新幹線に乗ります",
+            },
+          ],
+        };
+
+    const farList = [shinkansenRoute, altRoute];
+    const sortedFar = [...farList].sort((a, b) =>
+      preference === "cheapest"
+        ? a.fareYen - b.fareYen
+        : a.durationMinutes - b.durationMinutes
+    );
+
+    return {
+      candidates: farList,
+      bestRouteId: sortedFar[0]?.routeId ?? "A",
+    };
+  }
 
   const mainRoute: RouteCandidate = {
     routeId: "A",
@@ -1006,8 +1137,9 @@ app.post("/api/search", async (req, res) => {
       "【絶対厳守ルール】",
       `1. 出発側の駅は必ず一番近い駅「${nearestStationName}」1つだけを使うこと。`,
       "2. boardAt と alightAt には実在する駅名・バス停名のみを書くこと。",
-      "3. 各区間の note は音声案内でも聞き取りやすいよう『20文字以内の短い要点』にすること。",
-      "4. 必ず以下のJSON形式のみを出力してください（Markdownのコードブロックは不要）：",
+      "3. 地下鉄七隈線や路線バスなどのローカル路線で遠方へ直接行けると書かないこと。大阪など遠方へ行く場合は、まず最寄り駅や博多駅・福岡空港へ移動し、そこから新幹線・飛行機・高速バスに乗り継ぐステップにすること。",
+      "4. 各区間の note は音声案内でも聞き取りやすいよう『20文字以内の短い要点』にすること。",
+      "5. 必ず以下のJSON形式のみを出力してください（Markdownのコードブロックは不要）：",
       '{"bestRouteId":"A","candidates":[{"routeId":"A","summary":"概要","durationMinutes":21,"fareYen":260,"transfers":0,"legs":[{"mode":"walk","lineName":"徒歩移動","durationMinutes":6,"boardAt":"出発地","alightAt":"六本松駅","note":"17:15発に間に合います"},{"mode":"train","lineName":"福岡市地下鉄七隈線","durationMinutes":15,"boardAt":"六本松駅","alightAt":"博多駅","note":"博多駅で下車します"}]}]}',
       'mode は "flight" | "train" | "bus" | "walk" のいずれかにしてください。',
     ]
@@ -1020,7 +1152,7 @@ app.post("/api/search", async (req, res) => {
       config: {
         responseMimeType: "application/json",
         temperature: 0.2,
-        maxOutputTokens: 1000,
+        maxOutputTokens: 1200,
       },
     });
 
