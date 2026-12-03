@@ -10,7 +10,7 @@ let autoSpeak = false;
 let handsFreeEnabled = false;
 let recognition = null;
 let isListening = false;
-let currentMode = "voice"; // "voice" | "input"
+let currentMode = "voice";
 let idleExprTimer = null;
 let talkExprTimer = null;
 let cachedCuteVoice = null;
@@ -18,11 +18,8 @@ let activeSpriteUrl = "./DEMO-stand_2.png";
 const spriteCols = 8;
 const spriteRows = 4;
 
-// ステップ伴走ナビゲーション用状態
 let stepNavActive = false;
 let currentStepIndex = 0;
-
-// 通常会話の履歴（直近のやり取りを保持）
 let chatHistory = [];
 
 let searchSettings = {

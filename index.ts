@@ -183,7 +183,6 @@ function buildFallbackRoutes(
   };
 }
 
-// チャットAPI
 app.post("/api/chat", async (req, res) => {
   const {
     message,
@@ -244,7 +243,6 @@ app.post("/api/chat", async (req, res) => {
   }
 });
 
-// 経路検索API
 app.post("/api/search", async (req, res) => {
   const {
     origin = "",
@@ -342,7 +340,6 @@ app.post("/api/search", async (req, res) => {
   }
 });
 
-// SPAフォールバックはすべての /api/* ルートの後ろに配置
 app.get("*", (_req, res) => {
   res.sendFile(path.join(__dirname, "public", "index.html"));
 });
