@@ -37,6 +37,11 @@ interface NearbyStop {
   operator?: string | undefined;
 }
 
+const OVERPASS_ENDPOINTS = [
+  "https://overpass-api.de/api/interpreter",
+  "https://overpass.kumi.systems/api/interpreter",
+];
+
 function normalizeMode(raw: unknown): RouteLeg["mode"] {
   if (raw === "flight" || raw === "train" || raw === "bus" || raw === "walk") {
     return raw;
@@ -107,26 +112,15 @@ function calcDistanceMeters(
   return Math.round(R * c);
 }
 
-async function fetchNearbyStopsFromOverpass(
-  lat: number,
-  lng: number,
-  radiusMeters = 1200
-): Promise<{ stations: NearbyStop[]; busStops: NearbyStop[] }> {
-  const query = `
-[out:json][timeout:10];
-(
-  nwr(around:${radiusMeters},${lat},${lng})["railway"~"station|halt|subway_entrance|tram_stop"];
-  nwr(around:${radiusMeters},${lat},${lng})["highway"="bus_stop"];
-  nwr(around:${radiusMeters},${lat},${lng})["public_transport"="platform"]["bus"="yes"];
-);
-out center tags;
-`.trim();
-
+async function queryOverpassEndpoint(
+  endpoint: string,
+  query: string
+): Promise<{ stations: NearbyStop[]; busStops: NearbyStop[] } | null> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 8000);
+  const timer = setTimeout(() => controller.abort(), 7000);
 
   try {
-    const res = await fetch("https://overpass-api.de/api/interpreter", {
+    const res = await fetch(endpoint, {
       method: "POST",
       headers: {
         "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
@@ -135,75 +129,116 @@ out center tags;
       signal: controller.signal,
     });
 
-    if (!res.ok) {
-      return { stations: [], busStops: [] };
-    }
-
-    const data = (await res.json()) as {
+    if (!res.ok) return null;
+    return (await res.json()) as unknown as {
       elements?: Array<{
         lat?: number;
         lon?: number;
         center?: { lat?: number; lon?: number };
         tags?: Record<string, string>;
       }>;
-    };
-
-    const elements = Array.isArray(data.elements) ? data.elements : [];
-    const stationMap = new Map<string, NearbyStop>();
-    const busMap = new Map<string, NearbyStop>();
-
-    for (const el of elements) {
-      const tags = el.tags || {};
-      const name = (tags["name:ja"] || tags.name || "").trim();
-      if (!name) continue;
-
-      const elLat = typeof el.lat === "number" ? el.lat : el.center?.lat;
-      const elLon = typeof el.lon === "number" ? el.lon : el.center?.lon;
-      if (typeof elLat !== "number" || typeof elLon !== "number") continue;
-
-      const distanceMeters = calcDistanceMeters(lat, lng, elLat, elLon);
-      const operator = (tags.operator || tags.network || "").trim() || undefined;
-      const isStation = Boolean(
-        tags.railway &&
-          /station|halt|subway_entrance|tram_stop/.test(tags.railway)
-      );
-
-      if (isStation) {
-        const prev = stationMap.get(name);
-        if (!prev || distanceMeters < prev.distanceMeters) {
-          stationMap.set(name, {
-            kind: "station",
-            name,
-            distanceMeters,
-            operator,
-          });
-        }
-      } else {
-        const prev = busMap.get(name);
-        if (!prev || distanceMeters < prev.distanceMeters) {
-          busMap.set(name, {
-            kind: "bus_stop",
-            name,
-            distanceMeters,
-            operator,
-          });
-        }
-      }
-    }
-
-    const stations = [...stationMap.values()]
-      .sort((a, b) => a.distanceMeters - b.distanceMeters)
-      .slice(0, 5);
-    const busStops = [...busMap.values()]
-      .sort((a, b) => a.distanceMeters - b.distanceMeters)
-      .slice(0, 5);
-
-    return { stations, busStops };
+    } as unknown as { stations: NearbyStop[]; busStops: NearbyStop[] };
   } catch {
-    return { stations: [], busStops: [] };
+    return null;
   } finally {
     clearTimeout(timer);
   }
+}
+
+async function fetchNearbyStopsFromOverpass(
+  lat: number,
+  lng: number,
+  radiusMeters = 1200
+): Promise<{ stations: NearbyStop[]; busStops: NearbyStop[] }> {
+  const query = `
+[out:json][timeout:8];
+(
+  nwr(around:${radiusMeters},${lat},${lng})["railway"~"station|halt|subway_entrance|tram_stop"];
+  nwr(around:${radiusMeters},${lat},${lng})["highway"="bus_stop"];
+  nwr(around:${radiusMeters},${lat},${lng})["public_transport"="platform"]["bus"="yes"];
+);
+out center tags;
+`.trim();
+
+  let rawData: {
+    elements?: Array<{
+      lat?: number;
+      lon?: number;
+      center?: { lat?: number; lon?: number };
+      tags?: Record<string, string>;
+    }>;
+  } | null = null;
+
+  for (const endpoint of OVERPASS_ENDPOINTS) {
+    const attempt = await queryOverpassEndpoint(endpoint, query);
+    if (attempt && Array.isArray((attempt as { elements?: unknown }).elements)) {
+      rawData = attempt as unknown as {
+        elements?: Array<{
+          lat?: number;
+          lon?: number;
+          center?: { lat?: number; lon?: number };
+          tags?: Record<string, string>;
+        }>;
+      };
+      break;
+    }
+  }
+
+  if (!rawData) {
+    return { stations: [], busStops: [] };
+  }
+
+  const elements = Array.isArray(rawData.elements) ? rawData.elements : [];
+  const stationMap = new Map<string, NearbyStop>();
+  const busMap = new Map<string, NearbyStop>();
+
+  for (const el of elements) {
+    const tags = el.tags || {};
+    const name = (tags["name:ja"] || tags.name || "").trim();
+    if (!name) continue;
+
+    const elLat = typeof el.lat === "number" ? el.lat : el.center?.lat;
+    const elLon = typeof el.lon === "number" ? el.lon : el.center?.lon;
+    if (typeof elLat !== "number" || typeof elLon !== "number") continue;
+
+    const distanceMeters = calcDistanceMeters(lat, lng, elLat, elLon);
+    const operator = (tags.operator || tags.network || "").trim() || undefined;
+    const isStation = Boolean(
+      tags.railway &&
+        /station|halt|subway_entrance|tram_stop/.test(tags.railway)
+    );
+
+    if (isStation) {
+      const prev = stationMap.get(name);
+      if (!prev || distanceMeters < prev.distanceMeters) {
+        stationMap.set(name, {
+          kind: "station",
+          name,
+          distanceMeters,
+          operator,
+        });
+      }
+    } else {
+      const prev = busMap.get(name);
+      if (!prev || distanceMeters < prev.distanceMeters) {
+        busMap.set(name, {
+          kind: "bus_stop",
+          name,
+          distanceMeters,
+          operator,
+        });
+      }
+    }
+  }
+
+  const stations = [...stationMap.values()]
+    .sort((a, b) => a.distanceMeters - b.distanceMeters)
+    .slice(0, 5);
+  const busStops = [...busMap.values()]
+    .sort((a, b) => a.distanceMeters - b.distanceMeters)
+    .slice(0, 5);
+
+  return { stations, busStops };
 }
 
 function buildFallbackRoutes(
@@ -440,6 +475,7 @@ app.post("/api/chat", async (req, res) => {
           "あなたは明るく親しみやすい案内ロボット『ナビロボ』です。",
           "語尾は『〜だロボ』『〜だよ』『〜ね♪』などを自然に使い、音声読み上げでも聞き取りやすい日本語で返答してください。",
           "GPS周辺駅・GPS周辺バス停のデータが渡されている場合は、具体的な駅名・バス停名と距離（約〇m）を優先して伝えてください。",
+          "駅・バス停リストが空でも現在地住所や座標・出発地がある場合は、その周辺にある代表的な駅・バス停や路線の目安を案内してください。",
           "行きたい場所（目的地候補）が指定されている場合は、その近くの駅・バス停から乗れる電車・バスの路線や乗り継ぎの考え方・目安時間を案内してください。目的地がまだ決まっていない場合は『どこに行きたいか教えてね♪』と促してください。",
           activeRouteSummary ? `現在の案内状況：${activeRouteSummary}` : "",
         ]

@@ -475,12 +475,14 @@ if ($("speakBtn")) $("speakBtn").onclick = () => (isSpeaking ? stopSpeech() : sp
 async function reverseGeocode(lat, lng) {
   const fetchJson = async (url) => {
     const ctrl = new AbortController();
-    setTimeout(() => ctrl.abort(), 3500);
+    const timer = setTimeout(() => ctrl.abort(), 3500);
     try {
       const res = await fetch(url, { signal: ctrl.signal });
       return res.ok ? await res.json() : null;
     } catch {
       return null;
+    } finally {
+      clearTimeout(timer);
     }
   };
 
@@ -511,61 +513,50 @@ async function reverseGeocode(lat, lng) {
 
 function fetchGpsOrigin() {
   return new Promise((resolve) => {
-    if (!navigator.geolocation) return resolve(false);
+    if (!navigator.geolocation) {
+      if ($("gpsStatus")) {
+        $("gpsStatus").textContent = "このブラウザは位置情報（GPS）に未対応です。";
+        $("gpsStatus").className = "text-xs text-rose-600 font-medium mt-1 block";
+      }
+      return resolve(false);
+    }
+
     const st = $("gpsStatus");
     if ($("gpsBtn")) {
       $("gpsBtn").disabled = true;
-      $("gpsBtn").textContent = "📡 高精度測位中...";
+      $("gpsBtn").textContent = "📡 現在地を取得中...";
     }
     if (st) {
-      st.textContent = "衛星・Wi-Fiから高精度な現在地を取得中...";
-      st.className = "text-xs text-slate-600 mt-1";
+      st.textContent = "GPS・ネットワークから現在地を取得中...";
+      st.className = "text-xs text-slate-600 mt-1 block";
     }
 
     let bestPos = null;
     let settled = false;
     let watchId = null;
-    let timerId = null;
 
-    const finalize = async () => {
+    const finishWithPos = async (pos) => {
       if (settled) return;
       settled = true;
       if (watchId !== null) navigator.geolocation.clearWatch(watchId);
-      if (timerId !== null) clearTimeout(timerId);
+      clearTimeout(timerId);
 
-      if (!bestPos) {
-        if (st) {
-          st.textContent =
-            "現在地を取得できませんでした。位置情報許可や屋外での受信を確認してください。";
-          st.className = "text-xs text-rose-600 font-medium mt-1";
-        }
-        if ($("gpsBtn")) {
-          $("gpsBtn").disabled = false;
-          $("gpsBtn").textContent = "📍 現在地を使う";
-        }
-        return resolve(false);
-      }
-
-      const lat = +bestPos.coords.latitude.toFixed(6);
-      const lng = +bestPos.coords.longitude.toFixed(6);
-      const acc = Math.round(bestPos.coords.accuracy);
+      const lat = +pos.coords.latitude.toFixed(6);
+      const lng = +pos.coords.longitude.toFixed(6);
+      const acc = Math.round(pos.coords.accuracy);
       originCoords = [lat, lng];
 
       const addr = await reverseGeocode(lat, lng);
-      if ($("origin")) $("origin").value = addr || `現在地 (${lat}, ${lng})`;
-
-      if (st) {
-        if (acc > 100) {
-          st.textContent = `⚠️ 取得完了（誤差 約${acc}m・屋内等によるズレの可能性あり）`;
-          st.className = "text-xs text-amber-700 font-bold mt-1";
-        } else {
-          st.textContent = `${
-            addr ? "高精度住所取得完了" : "高精度座標取得完了"
-          }（誤差 約${acc}m）`;
-          st.className = "text-xs text-emerald-700 font-bold mt-1";
-        }
+      if ($("origin")) {
+        $("origin").value = addr || `現在地 (${lat}, ${lng})`;
       }
 
+      if (st) {
+        st.textContent = `${
+          addr ? `現在地: ${addr}` : `座標: ${lat}, ${lng}`
+        }（誤差 約${acc}m）`;
+        st.className = "text-xs text-emerald-700 font-bold mt-1 block";
+      }
       if ($("gpsBtn")) {
         $("gpsBtn").disabled = false;
         $("gpsBtn").textContent = "📍 現在地を使う";
@@ -573,25 +564,66 @@ function fetchGpsOrigin() {
       resolve(true);
     };
 
+    const finishWithoutPos = (reasonMsg) => {
+      if (settled) return;
+      settled = true;
+      if (watchId !== null) navigator.geolocation.clearWatch(watchId);
+      clearTimeout(timerId);
+
+      if (st) {
+        st.textContent = reasonMsg;
+        st.className = "text-xs text-amber-700 font-bold mt-1 block";
+      }
+      if ($("gpsBtn")) {
+        $("gpsBtn").disabled = false;
+        $("gpsBtn").textContent = "📍 現在地を使う";
+      }
+      resolve(false);
+    };
+
+    const timerId = setTimeout(() => {
+      if (bestPos) {
+        finishWithPos(bestPos);
+      } else {
+        finishWithoutPos(
+          "GPS測位に時間がかかっています。住所や駅名でも案内できます。"
+        );
+      }
+    }, 7000);
+
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        bestPos = pos;
+        if (pos.coords.accuracy <= 100) {
+          finishWithPos(pos);
+        }
+      },
+      (err) => {
+        if (bestPos) {
+          finishWithPos(bestPos);
+          return;
+        }
+        const msg =
+          err.code === 1
+            ? "位置情報の利用が許可されていません。ブラウザの設定から許可してください。"
+            : "現在地を取得できませんでした。屋外やWi-Fi環境、または出発地の入力をお試しください。";
+        finishWithoutPos(msg);
+      },
+      { enableHighAccuracy: false, maximumAge: 30000, timeout: 6500 }
+    );
+
     watchId = navigator.geolocation.watchPosition(
       (pos) => {
         if (!bestPos || pos.coords.accuracy < bestPos.coords.accuracy) {
           bestPos = pos;
-          if (st) {
-            st.textContent = `測位中... 現在の精度: 誤差 約${Math.round(
-              pos.coords.accuracy
-            )}m`;
-          }
         }
-        if (pos.coords.accuracy <= 25) finalize();
+        if (pos.coords.accuracy <= 35) {
+          finishWithPos(pos);
+        }
       },
-      () => {
-        if (bestPos) finalize();
-      },
-      { enableHighAccuracy: true, maximumAge: 0, timeout: 8000 }
+      () => {},
+      { enableHighAccuracy: true, maximumAge: 10000, timeout: 7000 }
     );
-
-    timerId = setTimeout(finalize, 4000);
   });
 }
 
