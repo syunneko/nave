@@ -188,10 +188,14 @@ app.post("/api/chat", async (req, res) => {
     message,
     history = [],
     activeRouteSummary = "",
+    originCoords = null,
+    destinationHint = "",
   } = (req.body || {}) as {
     message?: string;
     history?: Array<{ role: "user" | "assistant"; text: string }>;
     activeRouteSummary?: string;
+    originCoords?: [number, number] | null;
+    destinationHint?: string;
   };
 
   const cleanMessage = (message || "").trim();
@@ -200,9 +204,15 @@ app.post("/api/chat", async (req, res) => {
     return;
   }
 
-  const fallbackReply = /おはよう/.test(cleanMessage)
-    ? "ピピッ♪ おはようロボ！今日も元気いっぱいお出かけサポートするよ♪ どこに行きたいかな？"
-    : `ピピッ♪ 「${cleanMessage}」だね！お話しできて嬉しいロボ。お出かけのルートを調べたくなったら、いつでも教えてね♪`;
+  const destText = destinationHint.trim();
+  const coordsText =
+    Array.isArray(originCoords) && originCoords.length === 2
+      ? `緯度 ${originCoords[0]}, 経度 ${originCoords[1]}`
+      : "";
+
+  const fallbackReply = destText
+    ? `ピピッ♪ 近くの駅やバス停を確認して、${destText}へ向かう電車やバスの候補を調べたよロボ。出発地の最寄り駅・バス停から路線を確認して、案内画面で詳しく検索するのもおすすめだよ♪`
+    : `ピピッ♪ 近くの駅やバス停を探すときは、現在地や周辺エリアから最寄りの駅・バス停を確認して、行きたい場所への電車やバスを案内するよロボ。行きたい場所があれば教えてね♪`;
 
   const effectiveApiKey = (process.env.GEMINI_API_KEY || "").trim();
   if (!effectiveApiKey) {
@@ -220,18 +230,35 @@ app.post("/api/chat", async (req, res) => {
             turn.role === "assistant" ? ("model" as const) : ("user" as const),
           parts: [{ text: turn.text }],
         })),
-        { role: "user" as const, parts: [{ text: cleanMessage }] },
+        {
+          role: "user" as const,
+          parts: [
+            {
+              text: [
+                cleanMessage,
+                coordsText ? `（測位座標: ${coordsText}）` : "",
+                destText ? `（行きたい場所・目的地候補: ${destText}）` : "",
+              ]
+                .filter(Boolean)
+                .join(" "),
+            },
+          ],
+        },
       ],
       config: {
         systemInstruction: [
           "あなたは明るく親しみやすい案内ロボット『ナビロボ』です。",
-          "語尾は『〜だロボ』『〜だよ』『〜ね♪』などを自然に使い、音声読み上げでも聞き取りやすい短めの日本語（1〜3文・60〜110文字目安）で返答してください。",
+          "語尾は『〜だロボ』『〜だよ』『〜ね♪』などを自然に使い、音声読み上げでも聞き取りやすい日本語で返答してください。",
+          "ユーザーから『近くの駅』『近くのバス（バス停）』『乗れるバス・電車』について聞かれた場合は、以下をわかりやすく案内してください：",
+          "1. 近くの駅やバス停の探し方・候補の目安（出発地や座標情報がある場合）",
+          "2. 行きたい場所（目的地）が指定されている場合は、その最寄り駅・バス停から乗れる電車・バス路線や乗り継ぎの考え方・目安時間",
+          "3. 目的地がまだ決まっていない場合は『どこに行きたいか教えてね♪』と促す",
           activeRouteSummary ? `現在の案内状況：${activeRouteSummary}` : "",
         ]
           .filter(Boolean)
           .join("\n"),
-        maxOutputTokens: 250,
-        temperature: 0.7,
+        maxOutputTokens: 380,
+        temperature: 0.5,
       },
     });
 

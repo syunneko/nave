@@ -632,18 +632,29 @@ function isStepHelpRequest(text) {
   return /(手伝って|案内して|ナビして|連れてって|連れて行って)/.test(text);
 }
 
+function extractDestinationFromNearbyQuery(text) {
+  const s = text.trim();
+  const m = s.match(
+    /(?:から|より|使って|乗って)?\s*(.+?)(?:まで|へ行く|に行く|に行きたい|へいきたい|に行こう|の行き方|への行き方|に行ける)/
+  );
+  if (!m || !m[1]) return "";
+  return m[1]
+    .replace(/^(近くの|ちかくの|最寄りの|もよりの|駅|バス|バス停|電車|路線)\s*/g, "")
+    .trim();
+}
+
 function isNearbyOrInfoQuestion(text) {
   const s = text.trim();
   const asksNearby =
     /(近くの|ちかくの|最寄りの|もよりの|周辺の|付近の|一番近い|いちばん近い)/.test(s);
+  const asksTransitStop = /(駅|バス|バス停|停留所|乗り場|のりば|電車|路線)/.test(s);
   const asksWhere =
-    /(どこ|どれ|何駅|なにえき|教えて|おしえて|ある？|ありますか|知りたい)/.test(s);
-  const wantsToMoveToNamedPlace =
-    /(.+?)(?:駅|空港|港|大学|病院|市役所|公園|タワー|ドーム|ホテル)(?:まで|へ行く|に行く|に行きたい)/.test(
+    /(どこ|どれ|何駅|なにえき|何番|教えて|おしえて|ある？|ありますか|知りたい|乗れる|行ける|行きたい)/.test(
       s
     );
   return (
-    (asksNearby && asksWhere && !wantsToMoveToNamedPlace) ||
+    (asksNearby && asksTransitStop) ||
+    (asksTransitStop && asksWhere) ||
     /^(今どこ|いまどこ|現在地は|ここはどこ)/.test(s)
   );
 }
@@ -668,15 +679,24 @@ function isTransitIntent(text) {
 }
 
 async function handleCasualConversation(spokenText) {
-  setCharacterState("thinking", `「${spokenText}」だね♪ ちょっと待っててね！`);
-  if ($("voiceStatus")) $("voiceStatus").textContent = "ナビロボがお答えしているよ...";
+  setCharacterState("thinking", `「${spokenText}」だね♪ 近くの駅やバスを調べているよ！`);
+  if ($("voiceStatus")) {
+    $("voiceStatus").textContent = "ナビロボが近くの駅・バスと路線を確認中...";
+  }
 
-  if (isNearbyOrInfoQuestion(spokenText) && !originCoords) {
+  const isNearbyQuery = isNearbyOrInfoQuestion(spokenText);
+  if (isNearbyQuery && !originCoords) {
     await fetchGpsOrigin();
   }
 
+  const extractedDest = extractDestinationFromNearbyQuery(spokenText);
+  if (extractedDest && $("destination") && !$("destination").value.trim()) {
+    $("destination").value = extractedDest;
+  }
+
   const currentOrigin = $("origin") ? $("origin").value.trim() : "";
-  const currentDest = $("destination") ? $("destination").value.trim() : "";
+  const currentDest =
+    extractedDest || ($("destination") ? $("destination").value.trim() : "");
   const activeRoute = getActiveRoute();
 
   const contextLines = [];
@@ -706,6 +726,8 @@ async function handleCasualConversation(spokenText) {
         message: spokenText,
         history: chatHistory,
         activeRouteSummary: contextLines.join(" / "),
+        originCoords,
+        destinationHint: currentDest,
       }),
     });
     const data = await res.json();
