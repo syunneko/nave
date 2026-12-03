@@ -77,12 +77,9 @@ if ("speechSynthesis" in window) {
   };
 }
 
-/**
- * 長文を音声用に「短く区切った要点（最大3文・約95文字）」へ整形する
- */
 function buildConciseSpeechChunks(rawText) {
   const cleaned = String(rawText || "")
-    .replace(/（[^）]*）/g, "") // 長いカッコ書きの補足を省略
+    .replace(/（[^）]*）/g, "")
     .replace(/\([^)]*\)/g, "")
     .replace(/[♪♡★☆・]+/g, " ")
     .replace(/ピピッ/g, "")
@@ -96,7 +93,6 @@ function buildConciseSpeechChunks(rawText) {
 
   if (!cleaned) return [];
 
-  // 句点「。」で文ごとに分割
   const rawSentences = cleaned
     .split("。")
     .map((s) => s.trim())
@@ -106,9 +102,8 @@ function buildConciseSpeechChunks(rawText) {
   let totalLen = 0;
 
   for (const sentence of rawSentences) {
-    // 1文が長すぎる場合は読点「、」でさらに短く区切る
     const subParts =
-      sentence.length > 38
+      sentence.length > 40
         ? sentence
             .split("、")
             .map((p) => p.trim())
@@ -116,8 +111,8 @@ function buildConciseSpeechChunks(rawText) {
         : [sentence];
 
     for (const part of subParts) {
-      const clipped = part.length > 42 ? `${part.slice(0, 40)}。` : `${part}。`;
-      if (chunks.length >= 3 || totalLen + clipped.length > 95) {
+      const clipped = part.length > 44 ? `${part.slice(0, 42)}。` : `${part}。`;
+      if (chunks.length >= 3 || totalLen + clipped.length > 105) {
         return chunks;
       }
       chunks.push(clipped);
@@ -176,7 +171,6 @@ function sayShortPhrase(phrase, continueListeningAfter = false) {
 
     utterance.onend = () => {
       index += 1;
-      // 文と文の間に280msの間を入れて聞き取りやすくする
       speechQueueTimer = setTimeout(speakNextChunk, 280);
     };
 
@@ -804,7 +798,7 @@ function renderNearbyStopsBox(spokenText, reply, nearbyData, destText) {
       </div>
       ${
         destText
-          ? `<p class="text-xs font-bold text-indigo-700 mt-2">💡 「${destText}」までの詳しい乗車ステップを見たいときは「${destText}まで案内して」と話しかけてね！</p>`
+          ? `<p class="text-xs font-bold text-indigo-700 mt-2">💡 「${destText}」までの詳しい乗車ステップと料金を見たいときは「${destText}までいくらで行けるか教えて」と話しかけてね！</p>`
           : ""
       }
     `;
@@ -853,7 +847,7 @@ function isStepHelpRequest(text) {
 function extractDestinationFromNearbyQuery(text) {
   const s = text.trim();
   const m = s.match(
-    /(?:から|より|使って|乗って)?\s*(.+?)(?:まで|へ行く|に行く|に行きたい|へいきたい|に行こう|の行き方|への行き方|に行ける)/
+    /(?:から|より|使って|乗って)?\s*(.+?)(?:まで|へ行く|に行く|に行きたい|へいきたい|に行こう|の行き方|への行き方|に行ける|いくら)/
   );
   if (!m || !m[1]) return "";
   return m[1]
@@ -873,7 +867,10 @@ function isNearbyOrInfoQuestion(text) {
     /(どこ|どれ|何駅|なにえき|何番|教えて|おしえて|ある？|ありますか|知りたい|乗れる|行ける|行きたい)/.test(
       s
     );
+  const asksPriceOnly = /(いくら|料金|運賃|値段|金額)/.test(s) && !/(まで|へ行く|に行く|ルート|経路)/.test(s);
+
   return (
+    asksPriceOnly ||
     (asksNearby && asksTransitStop) ||
     (asksTransitStop && asksWhere) ||
     /^(今どこ|いまどこ|現在地は|ここはどこ)/.test(s)
@@ -887,11 +884,11 @@ function isTransitIntent(text) {
   if (stepNavActive && isRouteChangeRequest(s)) return true;
 
   const hasFromTo =
-    /(.+?)から\s*(.+?)(?:まで|へ|に|に行く|にいく|に行きたい|ルート|経路|行き方)/.test(
+    /(.+?)から\s*(.+?)(?:まで|へ|に|に行く|にいく|に行きたい|ルート|経路|行き方|いくら)/.test(
       s
     );
   const hasDestinationMove =
-    /(?:まで|へ行く|に行く|に行きたい|へいきたい|に行こう|のルート|の経路|の行き方|への行き方|に行くのを手伝って|にいくのを手伝って)/.test(
+    /(?:まで|へ行く|に行く|に行きたい|へいきたい|に行こう|のルート|の経路|の行き方|への行き方|に行くのを手伝って|にいくのを手伝って|いくらで行ける)/.test(
       s
     );
   const hasTransitControl = /(乗り換え案内|ルート検索|経路検索)/.test(s);
@@ -912,10 +909,10 @@ async function handleCasualConversation(spokenText) {
   const currentOriginBefore = $("origin") ? $("origin").value.trim() : "";
   setCharacterState(
     "thinking",
-    `「${spokenText}」だね♪ 一番近い駅を調べているよ！`
+    `「${spokenText}」だね♪ 駅や料金の目安を調べているよ！`
   );
   if ($("voiceStatus")) {
-    $("voiceStatus").textContent = "ナビロボが一番近い駅・所要時間・発車時刻を確認中...";
+    $("voiceStatus").textContent = "ナビロボが一番近い駅と料金目安を確認中...";
   }
 
   const isNearbyQuery = isNearbyOrInfoQuestion(spokenText);
@@ -947,6 +944,11 @@ async function handleCasualConversation(spokenText) {
       }`
     );
   }
+  if (activeRoute) {
+    contextLines.push(
+      `現在の案内ルート: 合計目安約${activeRoute.fareYen.toLocaleString()}円・約${activeRoute.durationMinutes}分`
+    );
+  }
   if (stepNavActive && activeRoute) {
     const leg = activeRoute.legs[currentStepIndex];
     contextLines.push(
@@ -974,14 +976,11 @@ async function handleCasualConversation(spokenText) {
     const data = await res.json();
     const reply = (data.reply || "お話しできて嬉しいロボ！").trim();
 
-    // 音声用の短い要点テキストを作る
     const st = nearbyData?.stations?.[0];
-    const spokenSummary = st
-      ? `一番近い駅は${st.name}です。徒歩約${st.walkMinutes}分。${
-          st.upcomingDeparturesJst?.[0]
-            ? `次は${st.upcomingDeparturesJst[0]}発に間に合います。`
-            : ""
-        }`
+    const spokenSummary = activeRoute
+      ? `合計目安は約${activeRoute.fareYen.toLocaleString()}円です。`
+      : st
+      ? `一番近い駅は${st.name}で徒歩約${st.walkMinutes}分です。`
       : reply;
 
     chatHistory.push({ role: "user", text: spokenText });
@@ -1004,9 +1003,7 @@ async function handleCasualConversation(spokenText) {
       sayShortPhrase(speechScript, handsFreeEnabled);
     }
   } catch {
-    const fallback = currentOrigin
-      ? `${currentOrigin}から一番近い駅を案内するね！目的地を教えてね。`
-      : "うまく繋がらなかったよ。もう一回話しかけてね！";
+    const fallback = "うまく繋がらなかったよ。もう一回話しかけてね！";
     speechScript = fallback;
     setCharacterState("idle", fallback);
     if (currentMode === "voice") {
@@ -1054,7 +1051,7 @@ function parseVoice(text) {
 
   const mFromOnly = s.match(/^(.+?)(?:から|より)$/);
   const m = s.match(
-    /(.+?)から\s*(.+?)(?:まで|へ|に|にいく|に行く|に行きたい|への|の最短|の最安|のルート|ルート|経路|行き方|に行くのを|にいくのを|を手伝って|に変えて|に変更|$)/
+    /(.+?)から\s*(.+?)(?:まで|へ|に|にいく|に行く|に行きたい|への|の最短|の最安|のルート|ルート|経路|行き方|に行くのを|にいくのを|を手伝って|に変えて|に変更|いくら|$)/
   );
 
   if (m && m[2] && m[2].trim()) {
@@ -1064,7 +1061,7 @@ function parseVoice(text) {
       from = m[1].trim();
     }
     to = m[2]
-      .replace(/(?:に行くのを|にいくのを|を手伝って|案内して|に変えて|に変更).*/, "")
+      .replace(/(?:に行くのを|にいくのを|を手伝って|案内して|に変えて|に変更|いくら).*/, "")
       .trim();
   } else if (mFromOnly && mFromOnly[1]) {
     const rawFrom = mFromOnly[1].trim();
@@ -1076,7 +1073,7 @@ function parseVoice(text) {
   } else {
     const mChange = s.match(/(.+?)(?:に変えて|に変更|にかえて)(?:$|\s)/);
     const mTo = s.match(
-      /(.+?)(?:まで|へ|に|にいく|に行く|に行きたい|への|の最短|の最安|のルート|ルート|経路|行き方)/
+      /(.+?)(?:まで|へ|に|にいく|に行く|に行きたい|への|の最短|の最安|のルート|ルート|経路|行き方|いくら)/
     );
     if (mChange) {
       to = mChange[1]
@@ -1113,14 +1110,22 @@ function presentStep(stepIndex, shouldSpeakNow) {
     stepNavActive = false;
     const destName =
       ($("destination") && $("destination").value.trim()) || "目的地";
-    const goalDisplay = `おつかれさま！${destName}に到着だロボ♪`;
-    const goalSpeech = `おつかれさま。${destName}に到着です。`;
+    const fareText =
+      typeof route.fareYen === "number"
+        ? `（料金目安 約¥${route.fareYen.toLocaleString()}）`
+        : "";
+    const goalDisplay = `おつかれさま！${destName}に到着だロボ♪ ${fareText}`;
+    const goalSpeech = `おつかれさま。${destName}に到着です。料金目安は約${Number(
+      route.fareYen || 0
+    ).toLocaleString()}円です。`;
 
     if ($("aiReplyLead")) $("aiReplyLead").textContent = goalDisplay;
     if ($("aiReplyHighlights")) {
       $("aiReplyHighlights").innerHTML = `
         <div class="bg-emerald-50 border border-emerald-200 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm font-bold text-emerald-900">
-          🎉 全ステップ完了！目的地に着いたよっ♪
+          🎉 全ステップ完了！目的地に着いたよっ♪ 料金目安: 約¥${Number(
+            route.fareYen || 0
+          ).toLocaleString()}
         </div>
       `;
     }
@@ -1136,20 +1141,23 @@ function presentStep(stepIndex, shouldSpeakNow) {
   const total = legs.length;
   const isFirst = stepIndex === 0;
   const isLast = stepIndex === total - 1;
+  const fareFormatted = `約¥${Number(route.fareYen || 0).toLocaleString()}`;
 
-  // 画面表示用テキスト
   const displayLead = isFirst
-    ? `ステップ1（全${total}回）：まずは一番近い${leg.alightAt}へ徒歩（約${leg.durationMinutes}分）で向かおう！`
-    : `ステップ${stepIndex + 1}（全${total}回）：${leg.lineName}で${leg.boardAt}から${leg.alightAt}まで（約${leg.durationMinutes}分）移動するよ！`;
+    ? `ステップ1（全${total}回・料金目安 ${fareFormatted}）：まずは一番近い${leg.alightAt}へ徒歩（約${leg.durationMinutes}分）で向かおう！`
+    : `ステップ${stepIndex + 1}（全${total}回・料金目安 ${fareFormatted}）：${leg.lineName}で${leg.boardAt}から${leg.alightAt}まで（約${leg.durationMinutes}分）移動するよ！`;
 
-  // 音声読み上げ専用の超簡潔な要点（3要素：番号・行き先と手段・着いたら合図）
   const shortSpeech = isFirst
-    ? `ステップ1。一番近い${leg.alightAt}へ、徒歩約${leg.durationMinutes}分です。着いたら教えてください。`
-    : `ステップ${stepIndex + 1}。${leg.lineName}で、${leg.alightAt}まで約${leg.durationMinutes}分です。着いたら教えてください。`;
+    ? `ステップ1。一番近い${leg.alightAt}へ徒歩約${leg.durationMinutes}分。料金目安は約${Number(
+        route.fareYen || 0
+      ).toLocaleString()}円です。着いたら教えてください。`
+    : `ステップ${stepIndex + 1}。${leg.lineName}で${leg.alightAt}まで約${leg.durationMinutes}分。料金目安は約${Number(
+        route.fareYen || 0
+      ).toLocaleString()}円です。`;
 
   const bubbleMsg = isFirst
-    ? `まずは「${leg.alightAt}」へ（約${leg.durationMinutes}分）♪`
-    : `次は「${leg.alightAt}」まで（約${leg.durationMinutes}分）♪`;
+    ? `まずは「${leg.alightAt}」へ（目安 ${fareFormatted}）♪`
+    : `次は「${leg.alightAt}」まで（目安 ${fareFormatted}）♪`;
 
   if ($("aiReplyLead")) $("aiReplyLead").textContent = displayLead;
   if ($("aiReplyHighlights")) {
@@ -1159,7 +1167,7 @@ function presentStep(stepIndex, shouldSpeakNow) {
           <span class="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 font-extrabold text-[11px]">
             ステップ ${stepIndex + 1} / ${total}${isLast ? "（最終区間）" : ""}
           </span>
-          <span class="text-xs font-bold text-slate-500">約${leg.durationMinutes}分</span>
+          <span class="text-xs font-extrabold text-emerald-700">料金目安 ${fareFormatted} ／ 約${leg.durationMinutes}分</span>
         </div>
         <p class="font-extrabold text-slate-900 text-sm">${leg.lineName}</p>
         <p><span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-900 font-bold text-[11px] mr-1.5">行く・乗る</span>${leg.boardAt}</p>
@@ -1266,13 +1274,13 @@ function startVoice() {
       return;
     }
 
-    if ($("voiceStatus")) $("voiceStatus").textContent = "ナビロボが一番近い駅を調べて案内中...";
+    if ($("voiceStatus")) $("voiceStatus").textContent = "ナビロボが一番近い駅と料金を調べて案内中...";
     const helpMode = isStepHelpRequest(spoken);
 
     if (changingMidway) {
       setCharacterState("thinking", "了解ロボ♪ 条件を変えて調べ直すね！");
     } else {
-      setCharacterState("thinking", `「${spoken}」だね。一番近い駅を調べるロボ♪`);
+      setCharacterState("thinking", `「${spoken}」だね。駅と料金を調べるロボ♪`);
     }
 
     if (p.to && $("destination")) $("destination").value = p.to;
@@ -1384,7 +1392,9 @@ function renderCards() {
               <span class="font-extrabold text-slate-900">${
                 r.durationMinutes
               }<span class="text-xs font-normal text-slate-500">分</span></span>
-              <span class="font-extrabold text-emerald-600">¥${r.fareYen}</span>
+              <span class="font-extrabold text-emerald-600">目安 ¥${Number(
+                r.fareYen || 0
+              ).toLocaleString()}</span>
               <span class="text-xs font-semibold text-slate-600">乗換 ${
                 r.transfers
               }回</span>
@@ -1423,7 +1433,7 @@ if ($("searchForm")) {
 
     setCharacterState(
       "thinking",
-      `一番近い駅を確認して、${destination || "目的地"}までのルートを調べているよ♪`
+      `一番近い駅と料金目安を確認して、${destination || "目的地"}までを調べているよ♪`
     );
     if ($("emptyState")) $("emptyState").classList.add("hidden");
     if ($("errorState")) $("errorState").classList.add("hidden");

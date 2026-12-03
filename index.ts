@@ -607,6 +607,20 @@ function isFarDestination(destination: string): boolean {
   );
 }
 
+function estimateFarFareYen(destination: string, isFlight: boolean): number {
+  if (/東京|新宿|渋谷|品川|横浜|千葉|埼玉/.test(destination)) {
+    return isFlight ? 16500 : 23000;
+  }
+  if (/札幌|北海道|沖縄|那覇|仙台|宮城/.test(destination)) {
+    return isFlight ? 18000 : 32000;
+  }
+  if (/名古屋|愛知/.test(destination)) {
+    return isFlight ? 14500 : 19000;
+  }
+  // 大阪・京都・神戸など関西圏
+  return isFlight ? 13800 : 15500;
+}
+
 function buildFallbackRoutes(
   origin: string,
   destination: string,
@@ -640,6 +654,8 @@ function buildFallbackRoutes(
 
   if (isFarDestination(toLabel)) {
     const startStation = concreteStation === "博多駅" ? "博多駅" : concreteStation;
+    const trainTotalFare = estimateFarFareYen(toLabel, false);
+    const flightTotalFare = estimateFarFareYen(toLabel, true);
 
     const toHakataLegs: RouteLeg[] = [
       {
@@ -659,15 +675,15 @@ function buildFallbackRoutes(
         durationMinutes: 15,
         boardAt: startStation,
         alightAt: "博多駅",
-        note: "博多駅で下車します",
+        note: `目安約300円・博多駅へ`,
       });
     }
 
     const shinkansenRoute: RouteCandidate = {
       routeId: "A",
-      summary: `${startStation}から博多駅経由で${toLabel}へ（新幹線）`,
+      summary: `${startStation}から博多駅経由で${toLabel}へ（合計目安¥${trainTotalFare.toLocaleString()}）`,
       durationMinutes: concreteWalkMin + (startStation === "博多駅" ? 150 : 165),
-      fareYen: 15500,
+      fareYen: trainTotalFare,
       transfers: startStation === "博多駅" ? 0 : 1,
       legs: [
         ...toHakataLegs,
@@ -677,7 +693,7 @@ function buildFallbackRoutes(
           durationMinutes: 150,
           boardAt: "博多駅",
           alightAt: `${toLabel}エリア（新大阪駅など）`,
-          note: "博多駅から新幹線に乗ります",
+          note: `目安約¥${trainTotalFare.toLocaleString()}`,
         },
       ],
     };
@@ -685,9 +701,9 @@ function buildFallbackRoutes(
     const altRoute: RouteCandidate = includeFlight
       ? {
           routeId: "B",
-          summary: `${startStation}から福岡空港経由で${toLabel}へ（飛行機）`,
+          summary: `${startStation}から福岡空港経由で${toLabel}へ（合計目安¥${flightTotalFare.toLocaleString()}）`,
           durationMinutes: concreteWalkMin + 120,
-          fareYen: 13800,
+          fareYen: flightTotalFare,
           transfers: 1,
           legs: [
             {
@@ -704,7 +720,7 @@ function buildFallbackRoutes(
               durationMinutes: 20,
               boardAt: startStation,
               alightAt: "福岡空港駅",
-              note: "福岡空港駅で下車します",
+              note: "目安約300円・福岡空港駅へ",
             },
             {
               mode: "flight",
@@ -712,15 +728,15 @@ function buildFallbackRoutes(
               durationMinutes: 75,
               boardAt: "福岡空港",
               alightAt: `${toLabel}エリア空港`,
-              note: "搭乗手続きを確認してください",
+              note: `合計目安¥${flightTotalFare.toLocaleString()}`,
             },
           ],
         }
       : {
           routeId: "B",
-          summary: `${concreteBusStop}から博多駅経由で${toLabel}へ（バス＋新幹線）`,
+          summary: `${concreteBusStop}から博多駅経由で${toLabel}へ（合計目安¥${trainTotalFare.toLocaleString()}）`,
           durationMinutes: concreteBusWalkMin + 170,
-          fareYen: 15500,
+          fareYen: trainTotalFare,
           transfers: 1,
           legs: [
             {
@@ -737,7 +753,7 @@ function buildFallbackRoutes(
               durationMinutes: 20,
               boardAt: concreteBusStop,
               alightAt: "博多駅",
-              note: "博多駅で下車します",
+              note: "目安約260円・博多駅へ",
             },
             {
               mode: "train",
@@ -745,7 +761,7 @@ function buildFallbackRoutes(
               durationMinutes: 150,
               boardAt: "博多駅",
               alightAt: `${toLabel}エリア（新大阪駅など）`,
-              note: "博多駅から新幹線に乗ります",
+              note: `合計目安¥${trainTotalFare.toLocaleString()}`,
             },
           ],
         };
@@ -765,7 +781,7 @@ function buildFallbackRoutes(
 
   const mainRoute: RouteCandidate = {
     routeId: "A",
-    summary: `一番近い${concreteStation}から${toLabel}への電車ルート`,
+    summary: `一番近い${concreteStation}から${toLabel}へ（目安¥260）`,
     durationMinutes: concreteWalkMin + 15,
     fareYen: 260,
     transfers: 0,
@@ -784,14 +800,14 @@ function buildFallbackRoutes(
         durationMinutes: 15,
         boardAt: concreteStation,
         alightAt: toLabel,
-        note: `${toLabel}で下車してください`,
+        note: "運賃目安 約260円",
       },
     ],
   };
 
   const busAlt: RouteCandidate = {
     routeId: "B",
-    summary: `一番近い${concreteBusStop}から${toLabel}への路線バスルート`,
+    summary: `一番近い${concreteBusStop}から${toLabel}へ（目安¥260）`,
     durationMinutes: concreteBusWalkMin + 24,
     fareYen: 260,
     transfers: 0,
@@ -810,14 +826,14 @@ function buildFallbackRoutes(
         durationMinutes: 24,
         boardAt: concreteBusStop,
         alightAt: toLabel,
-        note: `${toLabel}で下車してください`,
+        note: "運賃目安 約260円",
       },
     ],
   };
 
   const flightAlt: RouteCandidate = {
     routeId: "B",
-    summary: `一番近い${concreteStation}経由の空路ルート`,
+    summary: `一番近い${concreteStation}経由の空路ルート（目安¥14,800）`,
     durationMinutes: 75,
     fareYen: 14800,
     transfers: 2,
@@ -828,7 +844,7 @@ function buildFallbackRoutes(
         durationMinutes: 25,
         boardAt: concreteStation,
         alightAt: "福岡空港駅",
-        note: "空港線を利用します",
+        note: "目安 約300円",
       },
       {
         mode: "flight",
@@ -836,7 +852,7 @@ function buildFallbackRoutes(
         durationMinutes: 50,
         boardAt: "福岡空港",
         alightAt: toLabel,
-        note: "搭乗時間をご確認ください",
+        note: "合計目安 約14,800円",
       },
     ],
   };
@@ -951,13 +967,13 @@ app.post("/api/chat", async (req, res) => {
     ? `${nearestBus.name}（徒歩約${nearestBus.walkMinutes}分）`
     : "";
 
+  const priceHintText = destText && isFarDestination(destText)
+    ? `料金目安は新幹線で約${estimateFarFareYen(destText, false).toLocaleString()}円、飛行機で約${estimateFarFareYen(destText, true).toLocaleString()}円前後です。`
+    : "近距離の電車やバスなら数百円前後が目安です。";
+
   const fallbackReply = nearestStation
-    ? `一番近い駅は${nearestStation.name}です。徒歩約${nearestStation.walkMinutes}分で、次は${
-        nearestStation.upcomingDeparturesJst?.[0] || "まもなく"
-      }発に間に合います。`
-    : destText
-    ? `${destText}までの行き方を案内します。出発地を教えてください。`
-    : `一番近い駅と発車時刻を案内します。行きたい場所を教えてください。`;
+    ? `一番近い駅は${nearestStation.name}で徒歩約${nearestStation.walkMinutes}分です。${priceHintText}`
+    : `${priceHintText}目的地と出発地を教えてください。`;
 
   const effectiveApiKey = (process.env.GEMINI_API_KEY || "").trim();
   if (!effectiveApiKey) {
@@ -996,13 +1012,14 @@ app.post("/api/chat", async (req, res) => {
       config: {
         systemInstruction: [
           "あなたは案内ロボット『ナビロボ』です。",
-          "【重要：短文・要点主義】音声で読み上げるため、必ず『1〜2文・合計65文字以内』の短い要点だけで答えてください。",
-          "長い前置き・カッコ書き・記号（♪・〜）は使わず、結論（駅名・徒歩分数・次の発車時刻の要点）だけを句点「。」で区切って簡潔に伝えてください。",
+          "【重要：短文・要点主義】音声で読み上げるため、必ず『1〜2文・合計75文字以内』の短い要点だけで答えてください。",
+          "料金について聞かれた場合や移動の案内では、必ず『料金の目安（約〇〇円）』も簡潔に含めてください。",
+          "長い前置き・カッコ書き・記号（♪・〜）は使わず、要点を句点「。」で区切って伝えてください。",
           activeRouteSummary ? `現在の案内状況：${activeRouteSummary}` : "",
         ]
           .filter(Boolean)
           .join("\n"),
-        maxOutputTokens: 160,
+        maxOutputTokens: 180,
         temperature: 0.2,
       },
     });
@@ -1133,14 +1150,15 @@ app.post("/api/search", async (req, res) => {
       `飛行機利用: ${includeFlight ? "許可" : "不可"}`,
       `優先条件: ${prefNormalized === "cheapest" ? "最安優先" : "最短時間優先"}`,
       userNote ? `要望・メモ: ${userNote}` : "",
-      "一番近い駅（またはバス停）を1つだけ使って、現実的な経路候補を1〜2件作成してください。",
+      "一番近い駅（またはバス停）を1つだけ使って、現実的な経路候補と料金目安（fareYen）を作成してください。",
       "【絶対厳守ルール】",
       `1. 出発側の駅は必ず一番近い駅「${nearestStationName}」1つだけを使うこと。`,
       "2. boardAt と alightAt には実在する駅名・バス停名のみを書くこと。",
       "3. 地下鉄七隈線や路線バスなどのローカル路線で遠方へ直接行けると書かないこと。大阪など遠方へ行く場合は、まず最寄り駅や博多駅・福岡空港へ移動し、そこから新幹線・飛行機・高速バスに乗り継ぐステップにすること。",
-      "4. 各区間の note は音声案内でも聞き取りやすいよう『20文字以内の短い要点』にすること。",
-      "5. 必ず以下のJSON形式のみを出力してください（Markdownのコードブロックは不要）：",
-      '{"bestRouteId":"A","candidates":[{"routeId":"A","summary":"概要","durationMinutes":21,"fareYen":260,"transfers":0,"legs":[{"mode":"walk","lineName":"徒歩移動","durationMinutes":6,"boardAt":"出発地","alightAt":"六本松駅","note":"17:15発に間に合います"},{"mode":"train","lineName":"福岡市地下鉄七隈線","durationMinutes":15,"boardAt":"六本松駅","alightAt":"博多駅","note":"博多駅で下車します"}]}]}',
+      "4. fareYen には合計料金の現実的な目安（円）を入れること。",
+      "5. 各区間の note は音声案内でも聞き取りやすいよう『20文字以内の短い要点』にすること。",
+      "6. 必ず以下のJSON形式のみを出力してください（Markdownのコードブロックは不要）：",
+      '{"bestRouteId":"A","candidates":[{"routeId":"A","summary":"概要（目安¥15,500）","durationMinutes":171,"fareYen":15500,"transfers":1,"legs":[{"mode":"walk","lineName":"徒歩移動","durationMinutes":6,"boardAt":"出発地","alightAt":"六本松駅","note":"18:08発に間に合います"},{"mode":"train","lineName":"山陽新幹線","durationMinutes":150,"boardAt":"博多駅","alightAt":"新大阪駅","note":"目安約15,500円"}]}]}',
       'mode は "flight" | "train" | "bus" | "walk" のいずれかにしてください。',
     ]
       .filter(Boolean)
