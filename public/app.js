@@ -4,6 +4,7 @@ let candidates = [];
 let bestId = "";
 let selectedId = "";
 let originCoords = null;
+let cachedNearbyStops = null;
 let speechScript = "";
 let lastSpokenPhrase = "";
 let isSpeaking = false;
@@ -559,6 +560,7 @@ function fetchGpsOrigin() {
       const lng = +pos.coords.longitude.toFixed(6);
       const acc = Math.round(pos.coords.accuracy);
       originCoords = [lat, lng];
+      cachedNearbyStops = null;
 
       const addr = await reverseGeocode(lat, lng);
       if ($("origin")) {
@@ -650,11 +652,13 @@ async function fetchNearbyStops(lat, lng, radiusMeters = 1200) {
     });
     if (!res.ok) return { currentTimeJst: "", stations: [], busStops: [] };
     const data = await res.json();
-    return {
+    const parsed = {
       currentTimeJst: typeof data.currentTimeJst === "string" ? data.currentTimeJst : "",
       stations: Array.isArray(data.stations) ? data.stations : [],
       busStops: Array.isArray(data.busStops) ? data.busStops : [],
     };
+    cachedNearbyStops = parsed;
+    return parsed;
   } catch {
     return { currentTimeJst: "", stations: [], busStops: [] };
   }
@@ -758,6 +762,7 @@ if ($("gpsBtn")) $("gpsBtn").onclick = fetchGpsOrigin;
 if ($("origin")) {
   $("origin").oninput = () => {
     originCoords = null;
+    cachedNearbyStops = null;
     if ($("gpsStatus")) $("gpsStatus").classList.add("hidden");
   };
 }
@@ -768,6 +773,7 @@ if ($("swapBtn")) {
       $("origin").value,
     ];
     originCoords = null;
+    cachedNearbyStops = null;
     if ($("gpsStatus")) $("gpsStatus").classList.add("hidden");
   };
 }
@@ -853,16 +859,21 @@ async function handleCasualConversation(spokenText) {
   const currentOriginBefore = $("origin") ? $("origin").value.trim() : "";
   setCharacterState(
     "thinking",
-    `「${spokenText}」だね♪ ${currentOriginBefore || "周辺"}の情報を確認しているよ！`
+    `「${spokenText}」だね♪ ${currentOriginBefore || "周辺"}の駅や時刻を調べているよ！`
   );
   if ($("voiceStatus")) {
-    $("voiceStatus").textContent = "ナビロボが出発地・周辺駅・時刻を確認中...";
+    $("voiceStatus").textContent = "ナビロボが具体的な駅名・所要時間・発車時刻を確認中...";
   }
 
   const isNearbyQuery = isNearbyOrInfoQuestion(spokenText);
   let nearbyData = { currentTimeJst: "", stations: [], busStops: [] };
-  if (isNearbyQuery && originCoords) {
-    nearbyData = await fetchNearbyStops(originCoords[0], originCoords[1], 1200);
+  if (isNearbyQuery) {
+    if (!originCoords && !currentOriginBefore) {
+      await fetchGpsOrigin();
+    }
+    if (originCoords) {
+      nearbyData = await fetchNearbyStops(originCoords[0], originCoords[1], 1200);
+    }
   }
 
   const extractedDest = extractDestinationFromNearbyQuery(spokenText);
@@ -1176,6 +1187,7 @@ function startVoice() {
     if (p.from && $("origin")) {
       $("origin").value = p.from;
       originCoords = null;
+      cachedNearbyStops = null;
     }
 
     if (!isTransitIntent(spoken) || (!p.to && !changingMidway)) {
@@ -1189,7 +1201,7 @@ function startVoice() {
     if (changingMidway) {
       setCharacterState("thinking", "了解ロボ♪ 条件を変えて、ステップ1から調べ直すね！");
     } else {
-      setCharacterState("thinking", `「${spoken}」だね。まずは最初の行き方を調べるロボ♪`);
+      setCharacterState("thinking", `「${spoken}」だね。近くの駅も特定して調べるロボ♪`);
     }
 
     if (p.to && $("destination")) $("destination").value = p.to;
@@ -1340,7 +1352,7 @@ if ($("searchForm")) {
 
     setCharacterState(
       "thinking",
-      `${origin || "現在地"}から${destination || "目的地"}まで、最初のステップを調べているよ♪`
+      `${origin || "現在地"}周辺の駅を確認して、${destination || "目的地"}までの最初のステップを調べているよ♪`
     );
     if ($("emptyState")) $("emptyState").classList.add("hidden");
     if ($("errorState")) $("errorState").classList.add("hidden");
@@ -1349,6 +1361,11 @@ if ($("searchForm")) {
     if ($("submitBtn")) $("submitBtn").disabled = true;
 
     try {
+      let nearbyForSearch = cachedNearbyStops;
+      if (!nearbyForSearch && originCoords) {
+        nearbyForSearch = await fetchNearbyStops(originCoords[0], originCoords[1], 1200);
+      }
+
       const res = await fetch("/api/search", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -1359,6 +1376,7 @@ if ($("searchForm")) {
           preference,
           userNote,
           originCoords,
+          nearbyStops: nearbyForSearch,
         }),
       });
       const data = await res.json();

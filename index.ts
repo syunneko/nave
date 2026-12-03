@@ -82,8 +82,7 @@ function estimateUpcomingDepartures(
 ): string[] {
   const earliestBoardMinutes = nowMinutesOfDay + reachMinutes;
   const headway = kind === "station" ? 8 : 12;
-  const firstDeparture =
-    Math.ceil(earliestBoardMinutes / headway) * headway;
+  const firstDeparture = Math.ceil(earliestBoardMinutes / headway) * headway;
 
   return [
     formatMinutesOfDayToTime(firstDeparture),
@@ -130,7 +129,27 @@ function normalizeMode(raw: unknown): RouteLeg["mode"] {
   return "train";
 }
 
-function normalizeCandidate(raw: unknown, fallbackId: string): RouteCandidate | null {
+function sanitizeVaguePlaceName(
+  rawName: string,
+  nearestStationName?: string,
+  nearestBusStopName?: string
+): string {
+  const cleaned = rawName.trim();
+  if (/最寄り駅|最寄駅|近くの駅/.test(cleaned) && nearestStationName) {
+    return nearestStationName;
+  }
+  if (/最寄りバス停|近くのバス停|周辺バス停/.test(cleaned) && nearestBusStopName) {
+    return nearestBusStopName;
+  }
+  return cleaned;
+}
+
+function normalizeCandidate(
+  raw: unknown,
+  fallbackId: string,
+  nearestStationName?: string,
+  nearestBusStopName?: string
+): RouteCandidate | null {
   if (!raw || typeof raw !== "object") return null;
   const obj = raw as Record<string, unknown>;
   const rawLegs = Array.isArray(obj.legs) ? obj.legs : [];
@@ -138,6 +157,11 @@ function normalizeCandidate(raw: unknown, fallbackId: string): RouteCandidate | 
     const leg = (item && typeof item === "object"
       ? item
       : {}) as Record<string, unknown>;
+    const rawBoard =
+      typeof leg.boardAt === "string" && leg.boardAt ? leg.boardAt : "出発地点";
+    const rawAlight =
+      typeof leg.alightAt === "string" && leg.alightAt ? leg.alightAt : "到着地点";
+
     return {
       mode: normalizeMode(leg.mode),
       lineName:
@@ -146,8 +170,16 @@ function normalizeCandidate(raw: unknown, fallbackId: string): RouteCandidate | 
         typeof leg.durationMinutes === "number" && Number.isFinite(leg.durationMinutes)
           ? leg.durationMinutes
           : 15,
-      boardAt: typeof leg.boardAt === "string" ? leg.boardAt : "出発地点",
-      alightAt: typeof leg.alightAt === "string" ? leg.alightAt : "到着地点",
+      boardAt: sanitizeVaguePlaceName(
+        rawBoard,
+        nearestStationName,
+        nearestBusStopName
+      ),
+      alightAt: sanitizeVaguePlaceName(
+        rawAlight,
+        nearestStationName,
+        nearestBusStopName
+      ),
       note: typeof leg.note === "string" ? leg.note : undefined,
     };
   });
@@ -343,88 +375,164 @@ out center tags;
   return { currentTimeJst: timeText, stations, busStops };
 }
 
+function guessConcreteStationFromOriginText(origin: string): {
+  stationName: string;
+  lineName: string;
+  busStopName: string;
+} {
+  if (/六本松/.test(origin)) {
+    return {
+      stationName: "六本松駅",
+      lineName: "福岡市地下鉄七隈線",
+      busStopName: "六本松バス停",
+    };
+  }
+  if (/別府/.test(origin)) {
+    return {
+      stationName: "別府駅",
+      lineName: "福岡市地下鉄七隈線",
+      busStopName: "別府駅前バス停",
+    };
+  }
+  if (/桜坂/.test(origin)) {
+    return {
+      stationName: "桜坂駅",
+      lineName: "福岡市地下鉄七隈線",
+      busStopName: "桜坂バス停",
+    };
+  }
+  if (/薬院/.test(origin)) {
+    return {
+      stationName: "薬院駅",
+      lineName: "福岡市地下鉄七隈線・西鉄天神大牟田線",
+      busStopName: "薬院駅前バス停",
+    };
+  }
+  if (/天神/.test(origin)) {
+    return {
+      stationName: "天神駅",
+      lineName: "福岡市地下鉄空港線",
+      busStopName: "天神バスセンター前",
+    };
+  }
+  if (/駅$/.test(origin)) {
+    return {
+      stationName: origin,
+      lineName: "最寄り路線",
+      busStopName: `${origin}前バス停`,
+    };
+  }
+  return {
+    stationName: `${origin}駅`,
+    lineName: "対象エリアの鉄道路線",
+    busStopName: `${origin}バス停`,
+  };
+}
+
 function buildFallbackRoutes(
   origin: string,
   destination: string,
   includeFlight: boolean,
-  preference: "shortest" | "cheapest"
+  preference: "shortest" | "cheapest",
+  nearbyStops?: {
+    currentTimeJst?: string;
+    stations?: NearbyStop[];
+    busStops?: NearbyStop[];
+  } | null
 ): { candidates: RouteCandidate[]; bestRouteId: string } {
   const fromLabel = origin || "現在地";
   const toLabel = destination || "目的地";
 
+  const topStation = nearbyStops?.stations?.[0];
+  const topBus = nearbyStops?.busStops?.[0];
+  const guessed = guessConcreteStationFromOriginText(fromLabel);
+
+  const concreteStation = topStation?.name || guessed.stationName;
+  const concreteWalkMin = topStation?.walkMinutes ?? 5;
+  const concreteLine = topStation?.operator
+    ? `${topStation.operator}（${concreteStation}発）`
+    : guessed.lineName;
+  const nextDepText =
+    topStation?.upcomingDeparturesJst?.length
+      ? `（次の発車目安: ${topStation.upcomingDeparturesJst.slice(0, 2).join(" / ")}）`
+      : "";
+
+  const concreteBusStop = topBus?.name || guessed.busStopName;
+  const concreteBusWalkMin = topBus?.walkMinutes ?? 4;
+
   const mainRoute: RouteCandidate = {
     routeId: "A",
-    summary: `${fromLabel}から${toLabel}への電車・徒歩ルート`,
-    durationMinutes: 42,
-    fareYen: 580,
-    transfers: 1,
+    summary: `${concreteStation}から${toLabel}への電車ルート`,
+    durationMinutes: concreteWalkMin + 18,
+    fareYen: 260,
+    transfers: 0,
     legs: [
       {
         mode: "walk",
         lineName: "徒歩移動",
-        durationMinutes: 8,
+        durationMinutes: concreteWalkMin,
         boardAt: fromLabel,
-        alightAt: `${fromLabel}の最寄り駅`,
-        note: "案内表示を確認しながら駅へ向かいます。",
+        alightAt: concreteStation,
+        note: `${concreteStation}の改札・ホームへ向かいます${nextDepText}。`,
       },
       {
         mode: "train",
-        lineName: "主要路線（直通・乗換案内）",
-        durationMinutes: 34,
-        boardAt: `${fromLabel}の最寄り駅`,
+        lineName: concreteLine,
+        durationMinutes: 18,
+        boardAt: concreteStation,
         alightAt: toLabel,
-        note: "到着ホームと出口番号を確認して進みます。",
+        note: `${toLabel}の到着ホームと出口案内を確認してください。`,
       },
     ],
   };
 
   const busAlt: RouteCandidate = {
     routeId: "B",
-    summary: `${fromLabel}から${toLabel}への路線バス活用ルート`,
-    durationMinutes: 50,
-    fareYen: 440,
-    transfers: 1,
+    summary: `${concreteBusStop}から${toLabel}への路線バスルート`,
+    durationMinutes: concreteBusWalkMin + 26,
+    fareYen: 260,
+    transfers: 0,
     legs: [
-      {
-        mode: "bus",
-        lineName: "路線バス",
-        durationMinutes: 38,
-        boardAt: `${fromLabel}近くのバス停`,
-        alightAt: `${toLabel}周辺バス停`,
-        note: "道路混雑により所要時間が前後する場合があります。",
-      },
       {
         mode: "walk",
         lineName: "徒歩移動",
-        durationMinutes: 12,
-        boardAt: `${toLabel}周辺バス停`,
+        durationMinutes: concreteBusWalkMin,
+        boardAt: fromLabel,
+        alightAt: concreteBusStop,
+        note: `${concreteBusStop}の乗り場へ向かいます。`,
+      },
+      {
+        mode: "bus",
+        lineName: "路線バス",
+        durationMinutes: 26,
+        boardAt: concreteBusStop,
         alightAt: toLabel,
-        note: undefined,
+        note: "行先表示を確認して乗車してください。",
       },
     ],
   };
 
   const flightAlt: RouteCandidate = {
     routeId: "B",
-    summary: `${fromLabel}から${toLabel}への空路・空港連絡ルート`,
+    summary: `${concreteStation}経由の空路ルート`,
     durationMinutes: 75,
     fareYen: 14800,
     transfers: 2,
     legs: [
       {
         mode: "train",
-        lineName: "空港アクセス線",
+        lineName: concreteLine,
         durationMinutes: 25,
-        boardAt: fromLabel,
-        alightAt: "最寄り空港",
+        boardAt: concreteStation,
+        alightAt: "最寄り空港駅",
         note: undefined,
       },
       {
         mode: "flight",
         lineName: "国内線フライト",
         durationMinutes: 50,
-        boardAt: "最寄り空港",
-        alightAt: `${toLabel}の最寄り空港・駅`,
+        boardAt: "出発空港",
+        alightAt: toLabel,
         note: "搭乗手続きの余裕時間をご確認ください。",
       },
     ],
@@ -543,7 +651,7 @@ app.post("/api/chat", async (req, res) => {
             : "行きたい方面を教えてくれれば、どの電車・バスに乗るとスムーズかも案内するよ♪"
         }`
       : destText
-      ? `ピピッ♪ いま（${currentTimeLabel}）から${destText}へ向かうなら、近くの駅やバス停までの徒歩時間と発車時刻を確認して動くのがおすすめだロボ。案内画面で詳しいルートも検索できるよ♪`
+      ? `ピピッ♪ いま（${currentTimeLabel}）から${destText}へ向かうなら、具体的な駅名・バス停からの徒歩時間と発車時刻を確認して動くのがおすすめだロボ。`
       : `ピピッ♪ いま（${currentTimeLabel}）から近くの駅やバス停までの移動時間と、間に合う電車・バスの時刻を案内するよロボ。行きたい場所があれば教えてね♪`;
 
   const effectiveApiKey = (process.env.GEMINI_API_KEY || "").trim();
@@ -584,15 +692,14 @@ app.post("/api/chat", async (req, res) => {
         systemInstruction: [
           "あなたは明るく親しみやすい案内ロボット『ナビロボ』です。",
           "語尾は『〜だロボ』『〜だよ』『〜ね♪』などを自然に使い、音声読み上げでも聞き取りやすい日本語で返答してください。",
-          "現在時刻と各駅・バス停の『徒歩約〇分』『乗り場到達見込み〇〇:〇〇』『間に合う発車目安』が渡されている場合は、単なる最寄り駅名だけでなく『現在地から駅までの時間』と『今（〇〇:〇〇）から間に合う電車の時刻目安』を必ず伝えてください。",
-          "発車時刻は簡易計算の目安であることも簡潔に添え、正確な時刻は公式時刻表で確認するよう案内してください。",
-          "行きたい場所（目的地候補）が指定されている場合は、その駅・バス停から乗れる路線や乗り継ぎの目安も伝えてください。",
+          "『最寄り駅』『近くの駅』のような抽象表現だけで終わらせず、必ず『六本松駅』『博多駅』のような実在する具体的な駅名・バス停名・路線名を挙げてください。",
+          "現在時刻と各駅・バス停の『徒歩約〇分』『乗り場到達見込み〇〇:〇〇』『間に合う発車目安』が渡されている場合は、『現在地から駅までの時間』と『今（〇〇:〇〇）から間に合う電車の時刻目安』を必ず伝えてください。",
           activeRouteSummary ? `現在の案内状況：${activeRouteSummary}` : "",
         ]
           .filter(Boolean)
           .join("\n"),
         maxOutputTokens: 460,
-        temperature: 0.4,
+        temperature: 0.35,
       },
     });
 
@@ -611,6 +718,8 @@ app.post("/api/search", async (req, res) => {
     includeFlight = true,
     preference = "shortest",
     userNote = "",
+    originCoords = null,
+    nearbyStops = null,
   } = (req.body || {}) as {
     origin?: string;
     destination?: string;
@@ -618,6 +727,11 @@ app.post("/api/search", async (req, res) => {
     preference?: "shortest" | "cheapest";
     userNote?: string;
     originCoords?: [number, number] | null;
+    nearbyStops?: {
+      currentTimeJst?: string;
+      stations?: NearbyStop[];
+      busStops?: NearbyStop[];
+    } | null;
   };
 
   const cleanDest = destination.trim();
@@ -629,11 +743,39 @@ app.post("/api/search", async (req, res) => {
   const cleanOrigin = origin.trim() || "現在地";
   const prefNormalized: "shortest" | "cheapest" =
     preference === "cheapest" ? "cheapest" : "shortest";
+
+  let resolvedNearby = nearbyStops;
+  if (
+    (!resolvedNearby ||
+      (!resolvedNearby.stations?.length && !resolvedNearby.busStops?.length)) &&
+    Array.isArray(originCoords) &&
+    originCoords.length === 2 &&
+    typeof originCoords[0] === "number" &&
+    typeof originCoords[1] === "number"
+  ) {
+    resolvedNearby = await fetchNearbyStopsFromOverpass(
+      originCoords[0],
+      originCoords[1],
+      1200
+    );
+  }
+
+  const { timeText: nowJst } = getNowJstMinutesOfDay();
+  const currentTimeLabel = resolvedNearby?.currentTimeJst || nowJst;
+
+  const nearestStationName =
+    resolvedNearby?.stations?.[0]?.name ||
+    guessConcreteStationFromOriginText(cleanOrigin).stationName;
+  const nearestBusStopName =
+    resolvedNearby?.busStops?.[0]?.name ||
+    guessConcreteStationFromOriginText(cleanOrigin).busStopName;
+
   const fallback = buildFallbackRoutes(
     cleanOrigin,
     cleanDest,
     Boolean(includeFlight),
-    prefNormalized
+    prefNormalized,
+    resolvedNearby
   );
 
   const effectiveApiKey = (process.env.GEMINI_API_KEY || "").trim();
@@ -642,17 +784,48 @@ app.post("/api/search", async (req, res) => {
     return;
   }
 
+  const stationContext = Array.isArray(resolvedNearby?.stations)
+    ? resolvedNearby.stations
+        .map(
+          (s) =>
+            `${s.name}（徒歩約${s.walkMinutes}分・距離${s.distanceMeters}m・着見込み${
+              s.estimatedArrivalTimeJst
+            }・発車目安${s.upcomingDeparturesJst.join("/")}）`
+        )
+        .join("、")
+    : "";
+
+  const busContext = Array.isArray(resolvedNearby?.busStops)
+    ? resolvedNearby.busStops
+        .map(
+          (b) =>
+            `${b.name}（徒歩約${b.walkMinutes}分・距離${b.distanceMeters}m・着見込み${
+              b.estimatedArrivalTimeJst
+            }・発車目安${b.upcomingDeparturesJst.join("/")}）`
+        )
+        .join("、")
+    : "";
+
   try {
     const ai = new GoogleGenAI({ apiKey: effectiveApiKey });
     const prompt = [
+      `現在時刻（JST）: ${currentTimeLabel}`,
       `出発地: ${cleanOrigin}`,
+      Array.isArray(originCoords) && originCoords.length === 2
+        ? `出発地GPS座標: 緯度${originCoords[0]}, 経度${originCoords[1]}`
+        : "",
+      stationContext ? `GPSから特定した周辺駅: ${stationContext}` : "",
+      busContext ? `GPSから特定した周辺バス停: ${busContext}` : "",
       `目的地: ${cleanDest}`,
       `飛行機利用: ${includeFlight ? "許可" : "不可"}`,
       `優先条件: ${prefNormalized === "cheapest" ? "最安優先" : "最短時間優先"}`,
       userNote ? `要望・メモ: ${userNote}` : "",
       "日本の公共交通機関（電車・バス・徒歩・必要なら飛行機）を使った現実的な経路候補を1〜2件作成してください。",
-      "必ず以下のJSON形式のみを出力してください（Markdownのコードブロックは不要）：",
-      '{"bestRouteId":"A","candidates":[{"routeId":"A","summary":"概要","durationMinutes":30,"fareYen":500,"transfers":1,"legs":[{"mode":"train","lineName":"路線名","durationMinutes":30,"boardAt":"乗車地","alightAt":"降車地","note":"補足"}]}]}',
+      "【重要ルール】",
+      "1. boardAt と alightAt には『〇〇の最寄り駅』『周辺バス停』のような曖昧な表現を絶対に書かず、必ず『六本松駅』『博多駅』『天神南駅』のような実在する具体的な駅名・バス停名を書くこと。",
+      "2. 最初の徒歩区間（walk）がある場合は、出発地（住所または現在地）から具体的な駅名・バス停名までの徒歩分数と、現在時刻から間に合う発車時刻の目安を note に記載すること。",
+      "3. 必ず以下のJSON形式のみを出力してください（Markdownのコードブロックは不要）：",
+      '{"bestRouteId":"A","candidates":[{"routeId":"A","summary":"概要","durationMinutes":30,"fareYen":260,"transfers":0,"legs":[{"mode":"walk","lineName":"徒歩移動","durationMinutes":5,"boardAt":"出発地","alightAt":"六本松駅","note":"16:50発の電車に間に合います"},{"mode":"train","lineName":"福岡市地下鉄七隈線","durationMinutes":18,"boardAt":"六本松駅","alightAt":"博多駅","note":"補足"}]}]}',
       'mode は "flight" | "train" | "bus" | "walk" のいずれかにしてください。',
     ]
       .filter(Boolean)
@@ -663,7 +836,7 @@ app.post("/api/search", async (req, res) => {
       contents: prompt,
       config: {
         responseMimeType: "application/json",
-        temperature: 0.3,
+        temperature: 0.25,
         maxOutputTokens: 1200,
       },
     });
@@ -676,7 +849,14 @@ app.post("/api/search", async (req, res) => {
 
     if (parsed && Array.isArray(parsed.candidates) && parsed.candidates.length > 0) {
       const normalized = parsed.candidates
-        .map((c, idx) => normalizeCandidate(c, idx === 0 ? "A" : "B"))
+        .map((c, idx) =>
+          normalizeCandidate(
+            c,
+            idx === 0 ? "A" : "B",
+            nearestStationName,
+            nearestBusStopName
+          )
+        )
         .filter((c): c is RouteCandidate => c !== null);
 
       const firstCandidate = normalized[0];
