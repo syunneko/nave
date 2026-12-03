@@ -622,12 +622,12 @@ function buildFallbackRoutes(
   const concreteStation = topStation?.name || guessed.stationName;
   const concreteWalkMin = topStation?.walkMinutes ?? 6;
   const concreteLine = topStation?.operator
-    ? `${topStation.operator}（${concreteStation}発）`
+    ? `${topStation.operator}`
     : guessed.lineName;
   const nextDepText =
-    topStation?.upcomingDeparturesJst?.length
-      ? `（次の発車目安: ${topStation.upcomingDeparturesJst.slice(0, 2).join(" / ")}）`
-      : "";
+    topStation?.upcomingDeparturesJst?.[0]
+      ? `次は${topStation.upcomingDeparturesJst[0]}発に間に合います`
+      : `${concreteStation}へ向かいます`;
 
   const concreteBusStop = topBus?.name || guessed.busStopName;
   const concreteBusWalkMin = topBus?.walkMinutes ?? 4;
@@ -645,7 +645,7 @@ function buildFallbackRoutes(
         durationMinutes: concreteWalkMin,
         boardAt: fromLabel,
         alightAt: concreteStation,
-        note: `一番近い${concreteStation}へ向かいます${nextDepText}。`,
+        note: nextDepText,
       },
       {
         mode: "train",
@@ -653,7 +653,7 @@ function buildFallbackRoutes(
         durationMinutes: 15,
         boardAt: concreteStation,
         alightAt: toLabel,
-        note: `${toLabel}の到着ホームと出口案内を確認してください。`,
+        note: `${toLabel}で下車してください`,
       },
     ],
   };
@@ -671,7 +671,7 @@ function buildFallbackRoutes(
         durationMinutes: concreteBusWalkMin,
         boardAt: fromLabel,
         alightAt: concreteBusStop,
-        note: `一番近い${concreteBusStop}へ向かいます。`,
+        note: `${concreteBusStop}へ向かいます`,
       },
       {
         mode: "bus",
@@ -679,7 +679,7 @@ function buildFallbackRoutes(
         durationMinutes: 24,
         boardAt: concreteBusStop,
         alightAt: toLabel,
-        note: "行先表示を確認して乗車してください。",
+        note: `${toLabel}で下車してください`,
       },
     ],
   };
@@ -697,7 +697,7 @@ function buildFallbackRoutes(
         durationMinutes: 25,
         boardAt: concreteStation,
         alightAt: "福岡空港駅",
-        note: undefined,
+        note: "空港線を利用します",
       },
       {
         mode: "flight",
@@ -705,7 +705,7 @@ function buildFallbackRoutes(
         durationMinutes: 50,
         boardAt: "福岡空港",
         alightAt: toLabel,
-        note: "搭乗手続きの余裕時間をご確認ください。",
+        note: "搭乗時間をご確認ください",
       },
     ],
   };
@@ -811,37 +811,22 @@ app.post("/api/chat", async (req, res) => {
       : "";
 
   const stationSummary = nearestStation
-    ? `${nearestStation.name}（約${nearestStation.distanceMeters}m・徒歩約${
-        nearestStation.walkMinutes
-      }分・乗り場到達見込み${
-        nearestStation.estimatedArrivalTimeJst
-      }・間に合う発車目安 ${nearestStation.upcomingDeparturesJst.join(" / ")}${
-        nearestStation.operator ? `・${nearestStation.operator}` : ""
+    ? `${nearestStation.name}（徒歩約${nearestStation.walkMinutes}分・次の発車目安${
+        nearestStation.upcomingDeparturesJst?.[0] || ""
       }）`
     : "";
 
   const busSummary = nearestBus
-    ? `${nearestBus.name}（約${nearestBus.distanceMeters}m・徒歩約${
-        nearestBus.walkMinutes
-      }分・バス停着見込み${
-        nearestBus.estimatedArrivalTimeJst
-      }・間に合う発車目安 ${nearestBus.upcomingDeparturesJst.join(" / ")}${
-        nearestBus.operator ? `・${nearestBus.operator}` : ""
-      }）`
+    ? `${nearestBus.name}（徒歩約${nearestBus.walkMinutes}分）`
     : "";
 
-  const fallbackReply =
-    stationSummary || busSummary
-      ? `ピピッ♪ いま（${currentTimeLabel}）から一番近い乗り場を調べたよロボ！${
-          stationSummary ? `一番近い駅は${stationSummary}。` : ""
-        }${busSummary ? `一番近いバス停は${busSummary}。` : ""}${
-          destText
-            ? `${destText}へ行くなら、この到着見込み時刻に合わせて乗れる電車・バスを確認しようね♪`
-            : "行きたい方面を教えてくれれば、この乗り場から乗れる電車・バスを案内するよ♪"
-        }`
-      : destText
-      ? `ピピッ♪ いま（${currentTimeLabel}）から${destText}へ向かうなら、一番近い駅までの徒歩時間と発車時刻を確認して動くのがおすすめだロボ。`
-      : `ピピッ♪ いま（${currentTimeLabel}）から一番近い駅までの移動時間と、間に合う電車の時刻を案内するよロボ。行きたい場所があれば教えてね♪`;
+  const fallbackReply = nearestStation
+    ? `一番近い駅は${nearestStation.name}です。徒歩約${nearestStation.walkMinutes}分で、次は${
+        nearestStation.upcomingDeparturesJst?.[0] || "まもなく"
+      }発に間に合います。`
+    : destText
+    ? `${destText}までの行き方を案内します。出発地を教えてください。`
+    : `一番近い駅と発車時刻を案内します。行きたい場所を教えてください。`;
 
   const effectiveApiKey = (process.env.GEMINI_API_KEY || "").trim();
   if (!effectiveApiKey) {
@@ -854,7 +839,7 @@ app.post("/api/chat", async (req, res) => {
     const response = await ai.models.generateContent({
       model: "gemini-2.5-flash",
       contents: [
-        ...(Array.isArray(history) ? history.slice(-8) : []).map((turn) => ({
+        ...(Array.isArray(history) ? history.slice(-6) : []).map((turn) => ({
           role:
             turn.role === "assistant" ? ("model" as const) : ("user" as const),
           parts: [{ text: turn.text }],
@@ -869,7 +854,7 @@ app.post("/api/chat", async (req, res) => {
                 coordsText ? `（測位座標: ${coordsText}）` : "",
                 stationSummary ? `（一番近い駅: ${stationSummary}）` : "",
                 busSummary ? `（一番近いバス停: ${busSummary}）` : "",
-                destText ? `（行きたい場所・目的地候補: ${destText}）` : "",
+                destText ? `（目的地: ${destText}）` : "",
               ]
                 .filter(Boolean)
                 .join(" "),
@@ -879,16 +864,15 @@ app.post("/api/chat", async (req, res) => {
       ],
       config: {
         systemInstruction: [
-          "あなたは明るく親しみやすい案内ロボット『ナビロボ』です。",
-          "語尾は『〜だロボ』『〜だよ』『〜ね♪』などを自然に使い、音声読み上げでも聞き取りやすい日本語で返答してください。",
-          "複数の駅を並べて紹介せず、『一番近い駅』1つだけを軸に簡潔かつわかりやすく案内してください。",
-          "現在時刻と一番近い駅の『徒歩約〇分』『乗り場到達見込み〇〇:〇〇』『間に合う発車目安』が渡されている場合は、その1駅の移動時間と発車目安を伝えてください。",
+          "あなたは案内ロボット『ナビロボ』です。",
+          "【重要：短文・要点主義】音声で読み上げるため、必ず『1〜2文・合計65文字以内』の短い要点だけで答えてください。",
+          "長い前置き・カッコ書き・記号（♪・〜）は使わず、結論（駅名・徒歩分数・次の発車時刻の要点）だけを句点「。」で区切って簡潔に伝えてください。",
           activeRouteSummary ? `現在の案内状況：${activeRouteSummary}` : "",
         ]
           .filter(Boolean)
           .join("\n"),
-        maxOutputTokens: 380,
-        temperature: 0.3,
+        maxOutputTokens: 160,
+        temperature: 0.2,
       },
     });
 
@@ -995,17 +979,13 @@ app.post("/api/search", async (req, res) => {
         singleStationList[0].operator || "不明"
       }・徒歩約${singleStationList[0].walkMinutes}分・距離${
         singleStationList[0].distanceMeters
-      }m・着見込み${
-        singleStationList[0].estimatedArrivalTimeJst
-      }・発車目安${singleStationList[0].upcomingDeparturesJst.join("/")}）`
+      }m・発車目安${singleStationList[0].upcomingDeparturesJst.join("/")}）`
     : "";
 
   const busContext = singleBusList[0]
     ? `${singleBusList[0].name}（徒歩約${singleBusList[0].walkMinutes}分・距離${
         singleBusList[0].distanceMeters
-      }m・着見込み${
-        singleBusList[0].estimatedArrivalTimeJst
-      }・発車目安${singleBusList[0].upcomingDeparturesJst.join("/")}）`
+      }m・発車目安${singleBusList[0].upcomingDeparturesJst.join("/")}）`
     : "";
 
   try {
@@ -1024,11 +1004,11 @@ app.post("/api/search", async (req, res) => {
       userNote ? `要望・メモ: ${userNote}` : "",
       "一番近い駅（またはバス停）を1つだけ使って、現実的な経路候補を1〜2件作成してください。",
       "【絶対厳守ルール】",
-      `1. 出発側の駅は必ず一番近い駅「${nearestStationName}」1つだけを使い、他の駅へ分散させないこと。`,
-      "2. boardAt と alightAt には、必ず実在する具体的な駅名・バス停名のみを書くこと。",
-      "3. 最初の徒歩区間（walk）では、出発地から一番近い駅までの徒歩分数と、現在時刻から間に合う発車時刻の目安を note に記載すること。",
+      `1. 出発側の駅は必ず一番近い駅「${nearestStationName}」1つだけを使うこと。`,
+      "2. boardAt と alightAt には実在する駅名・バス停名のみを書くこと。",
+      "3. 各区間の note は音声案内でも聞き取りやすいよう『20文字以内の短い要点』にすること。",
       "4. 必ず以下のJSON形式のみを出力してください（Markdownのコードブロックは不要）：",
-      '{"bestRouteId":"A","candidates":[{"routeId":"A","summary":"概要","durationMinutes":21,"fareYen":260,"transfers":0,"legs":[{"mode":"walk","lineName":"徒歩移動","durationMinutes":6,"boardAt":"出発地","alightAt":"六本松駅","note":"17:15発の電車に間に合います"},{"mode":"train","lineName":"福岡市地下鉄七隈線","durationMinutes":15,"boardAt":"六本松駅","alightAt":"博多駅","note":"補足"}]}]}',
+      '{"bestRouteId":"A","candidates":[{"routeId":"A","summary":"概要","durationMinutes":21,"fareYen":260,"transfers":0,"legs":[{"mode":"walk","lineName":"徒歩移動","durationMinutes":6,"boardAt":"出発地","alightAt":"六本松駅","note":"17:15発に間に合います"},{"mode":"train","lineName":"福岡市地下鉄七隈線","durationMinutes":15,"boardAt":"六本松駅","alightAt":"博多駅","note":"博多駅で下車します"}]}]}',
       'mode は "flight" | "train" | "bus" | "walk" のいずれかにしてください。',
     ]
       .filter(Boolean)
@@ -1040,7 +1020,7 @@ app.post("/api/search", async (req, res) => {
       config: {
         responseMimeType: "application/json",
         temperature: 0.2,
-        maxOutputTokens: 1200,
+        maxOutputTokens: 1000,
       },
     });
 

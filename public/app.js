@@ -23,6 +23,7 @@ const spriteRows = 4;
 let stepNavActive = false;
 let currentStepIndex = 0;
 let chatHistory = [];
+let speechQueueTimer = null;
 
 let searchSettings = {
   includeFlight: true,
@@ -76,62 +77,117 @@ if ("speechSynthesis" in window) {
   };
 }
 
-function prettifySpeechText(rawText) {
-  return String(rawText || "")
-    .replace(/[♪♡★☆]+/g, "")
-    .replace(/向かうよ！/g, "、移動を開始します。")
-    .replace(/見つかったよ！/g, "、ルートを検出しました。")
-    .replace(/調べているよ！/g, "、データを検索中です。")
-    .replace(/ごめんね、/g, "エラー。すみません、")
+/**
+ * 長文を音声用に「短く区切った要点（最大3文・約95文字）」へ整形する
+ */
+function buildConciseSpeechChunks(rawText) {
+  const cleaned = String(rawText || "")
+    .replace(/（[^）]*）/g, "") // 長いカッコ書きの補足を省略
+    .replace(/\([^)]*\)/g, "")
+    .replace(/[♪♡★☆・]+/g, " ")
+    .replace(/ピピッ/g, "")
     .replace(/([0-9０-９]+)分/g, "$1ふん")
     .replace(/([0-9０-９]+)円/g, "$1えん")
-    .replace(/[、,]+/g, " ")
-    .replace(/[〜～]+/g, " ")
+    .replace(/[〜～]+/g, "から")
     .replace(/[！!]+/g, "。")
-    .replace(/っ！/g, "。")
-    .replace(/。+/g, "。")
+    .replace(/\n+/g, "。")
     .replace(/\s+/g, " ")
     .trim();
+
+  if (!cleaned) return [];
+
+  // 句点「。」で文ごとに分割
+  const rawSentences = cleaned
+    .split("。")
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const chunks = [];
+  let totalLen = 0;
+
+  for (const sentence of rawSentences) {
+    // 1文が長すぎる場合は読点「、」でさらに短く区切る
+    const subParts =
+      sentence.length > 38
+        ? sentence
+            .split("、")
+            .map((p) => p.trim())
+            .filter(Boolean)
+        : [sentence];
+
+    for (const part of subParts) {
+      const clipped = part.length > 42 ? `${part.slice(0, 40)}。` : `${part}。`;
+      if (chunks.length >= 3 || totalLen + clipped.length > 95) {
+        return chunks;
+      }
+      chunks.push(clipped);
+      totalLen += clipped.length;
+    }
+  }
+
+  return chunks;
 }
 
 function sayShortPhrase(phrase, continueListeningAfter = false) {
   if (!("speechSynthesis" in window) || !phrase) return;
-  const formatted = prettifySpeechText(phrase);
-  if (!formatted) return;
+  const chunks = buildConciseSpeechChunks(phrase);
+  if (!chunks.length) return;
 
-  if (isSpeaking && formatted === lastSpokenPhrase) {
+  const joinedKey = chunks.join("");
+  if (isSpeaking && joinedKey === lastSpokenPhrase) {
     return;
   }
 
+  clearTimeout(speechQueueTimer);
   speechSynthesis.cancel();
-  lastSpokenPhrase = formatted;
+  lastSpokenPhrase = joinedKey;
 
-  const utterance = new SpeechSynthesisUtterance(formatted);
   const robotVoice = pickRobotJapaneseVoice();
-  if (robotVoice) utterance.voice = robotVoice;
+  let index = 0;
 
-  utterance.lang = "ja-JP";
-  utterance.rate = 1.0;
-  utterance.pitch = 1.16;
-  utterance.volume = 1.0;
-
-  utterance.onstart = () => {
-    isSpeaking = true;
-    if ($("speakBtn")) $("speakBtn").textContent = "⏹️ 停止";
-    if ($("speakingIndicator")) $("speakingIndicator").classList.replace("hidden", "flex");
-    setCharacterState("speaking");
-  };
-  utterance.onend = utterance.onerror = () => {
-    stopSpeech();
-    if (continueListeningAfter && handsFreeEnabled && currentMode === "voice") {
-      setTimeout(() => {
-        if (!isListening && !isSpeaking && currentMode === "voice") {
-          startVoice();
-        }
-      }, 650);
+  const speakNextChunk = () => {
+    if (index >= chunks.length) {
+      stopSpeech();
+      if (continueListeningAfter && handsFreeEnabled && currentMode === "voice") {
+        setTimeout(() => {
+          if (!isListening && !isSpeaking && currentMode === "voice") {
+            startVoice();
+          }
+        }, 650);
+      }
+      return;
     }
+
+    const utterance = new SpeechSynthesisUtterance(chunks[index]);
+    if (robotVoice) utterance.voice = robotVoice;
+    utterance.lang = "ja-JP";
+    utterance.rate = 1.02;
+    utterance.pitch = 1.15;
+    utterance.volume = 1.0;
+
+    utterance.onstart = () => {
+      isSpeaking = true;
+      if ($("speakBtn")) $("speakBtn").textContent = "⏹️ 停止";
+      if ($("speakingIndicator")) {
+        $("speakingIndicator").classList.replace("hidden", "flex");
+      }
+      setCharacterState("speaking");
+    };
+
+    utterance.onend = () => {
+      index += 1;
+      // 文と文の間に280msの間を入れて聞き取りやすくする
+      speechQueueTimer = setTimeout(speakNextChunk, 280);
+    };
+
+    utterance.onerror = () => {
+      stopSpeech();
+    };
+
+    speechSynthesis.speak(utterance);
   };
-  speechSynthesis.speak(utterance);
+
+  speakNextChunk();
 }
 
 function createTransparentSpriteDataUrl(img) {
@@ -472,6 +528,7 @@ updateSettingsSummary();
 setCharacterState("idle", "ピピッ♪ ぼくナビロボ！おしゃべりも経路案内も任せてね！");
 
 function stopSpeech() {
+  clearTimeout(speechQueueTimer);
   if ("speechSynthesis" in window) speechSynthesis.cancel();
   isSpeaking = false;
   lastSpokenPhrase = "";
@@ -915,13 +972,23 @@ async function handleCasualConversation(spokenText) {
       }),
     });
     const data = await res.json();
-    const reply = (data.reply || "ピピッ♪ お話しできて嬉しいロボ！").trim();
+    const reply = (data.reply || "お話しできて嬉しいロボ！").trim();
+
+    // 音声用の短い要点テキストを作る
+    const st = nearbyData?.stations?.[0];
+    const spokenSummary = st
+      ? `一番近い駅は${st.name}です。徒歩約${st.walkMinutes}分。${
+          st.upcomingDeparturesJst?.[0]
+            ? `次は${st.upcomingDeparturesJst[0]}発に間に合います。`
+            : ""
+        }`
+      : reply;
 
     chatHistory.push({ role: "user", text: spokenText });
     chatHistory.push({ role: "assistant", text: reply });
     if (chatHistory.length > 12) chatHistory = chatHistory.slice(-12);
 
-    speechScript = reply;
+    speechScript = spokenSummary;
     setCharacterState("idle", reply);
 
     if ($("resultContainer") && !$("resultContainer").classList.contains("hidden")) {
@@ -934,12 +1001,12 @@ async function handleCasualConversation(spokenText) {
     }
 
     if (currentMode === "voice") {
-      sayShortPhrase(reply, handsFreeEnabled);
+      sayShortPhrase(speechScript, handsFreeEnabled);
     }
   } catch {
     const fallback = currentOrigin
-      ? `ピピッ♪ ${currentOrigin}から一番近い駅を案内するね！どこまで行くか教えてくれれば、乗れる電車の目安も伝えるよロボ♪`
-      : "ピピッ♪ ちょっと繋がりにくかったけど、もう一回話しかけてくれると嬉しいロボ！";
+      ? `${currentOrigin}から一番近い駅を案内するね！目的地を教えてね。`
+      : "うまく繋がらなかったよ。もう一回話しかけてね！";
     speechScript = fallback;
     setCharacterState("idle", fallback);
     if (currentMode === "voice") {
@@ -1044,10 +1111,12 @@ function presentStep(stepIndex, shouldSpeakNow) {
   const legs = route.legs;
   if (stepIndex >= legs.length) {
     stepNavActive = false;
-    const goalMsg = `ピピッ♪ おつかれさま！${
-      ($("destination") && $("destination").value.trim()) || "目的地"
-    }に到着だロボ♪ ゴールおめでとう！`;
-    if ($("aiReplyLead")) $("aiReplyLead").textContent = goalMsg;
+    const destName =
+      ($("destination") && $("destination").value.trim()) || "目的地";
+    const goalDisplay = `おつかれさま！${destName}に到着だロボ♪`;
+    const goalSpeech = `おつかれさま。${destName}に到着です。`;
+
+    if ($("aiReplyLead")) $("aiReplyLead").textContent = goalDisplay;
     if ($("aiReplyHighlights")) {
       $("aiReplyHighlights").innerHTML = `
         <div class="bg-emerald-50 border border-emerald-200 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm font-bold text-emerald-900">
@@ -1055,8 +1124,8 @@ function presentStep(stepIndex, shouldSpeakNow) {
         </div>
       `;
     }
-    speechScript = goalMsg;
-    setCharacterState("idle", "到着おめでとうロボ♪ おつかれさまっ！");
+    speechScript = goalSpeech;
+    setCharacterState("idle", "到着おめでとうロボ♪");
     if (shouldSpeakNow) sayShortPhrase(speechScript, false);
     return true;
   }
@@ -1068,15 +1137,21 @@ function presentStep(stepIndex, shouldSpeakNow) {
   const isFirst = stepIndex === 0;
   const isLast = stepIndex === total - 1;
 
-  const shortLead = isFirst
-    ? `まずはステップ1（全${total}回）だロボ！一番近い${leg.alightAt}まで${leg.lineName}で（約${leg.durationMinutes}分）向かおう。${leg.alightAt}に着いたら教えてね。`
-    : `つぎはステップ${stepIndex + 1}（全${total}回）だロボ！${leg.lineName}で、${leg.boardAt}から${leg.alightAt}まで（約${leg.durationMinutes}分）行くよ。${leg.alightAt}に着いたら教えてね。`;
+  // 画面表示用テキスト
+  const displayLead = isFirst
+    ? `ステップ1（全${total}回）：まずは一番近い${leg.alightAt}へ徒歩（約${leg.durationMinutes}分）で向かおう！`
+    : `ステップ${stepIndex + 1}（全${total}回）：${leg.lineName}で${leg.boardAt}から${leg.alightAt}まで（約${leg.durationMinutes}分）移動するよ！`;
+
+  // 音声読み上げ専用の超簡潔な要点（3要素：番号・行き先と手段・着いたら合図）
+  const shortSpeech = isFirst
+    ? `ステップ1。一番近い${leg.alightAt}へ、徒歩約${leg.durationMinutes}分です。着いたら教えてください。`
+    : `ステップ${stepIndex + 1}。${leg.lineName}で、${leg.alightAt}まで約${leg.durationMinutes}分です。着いたら教えてください。`;
 
   const bubbleMsg = isFirst
-    ? `まずは一番近い「${leg.alightAt}」まで行こう♪ 着いたら教えてね！`
-    : `次は「${leg.alightAt}」まで♪ 着いたら教えてね！`;
+    ? `まずは「${leg.alightAt}」へ（約${leg.durationMinutes}分）♪`
+    : `次は「${leg.alightAt}」まで（約${leg.durationMinutes}分）♪`;
 
-  if ($("aiReplyLead")) $("aiReplyLead").textContent = shortLead;
+  if ($("aiReplyLead")) $("aiReplyLead").textContent = displayLead;
   if ($("aiReplyHighlights")) {
     $("aiReplyHighlights").innerHTML = `
       <div class="bg-white border-2 border-indigo-200 rounded-2xl p-3 text-xs sm:text-sm text-slate-800 space-y-1.5">
@@ -1095,7 +1170,7 @@ function presentStep(stepIndex, shouldSpeakNow) {
     `;
   }
 
-  speechScript = shortLead;
+  speechScript = shortSpeech;
   setCharacterState("idle", bubbleMsg);
 
   if (shouldSpeakNow) {
@@ -1195,9 +1270,9 @@ function startVoice() {
     const helpMode = isStepHelpRequest(spoken);
 
     if (changingMidway) {
-      setCharacterState("thinking", "了解ロボ♪ 条件を変えて、ステップ1から調べ直すね！");
+      setCharacterState("thinking", "了解ロボ♪ 条件を変えて調べ直すね！");
     } else {
-      setCharacterState("thinking", `「${spoken}」だね。一番近い駅を軸に調べるロボ♪`);
+      setCharacterState("thinking", `「${spoken}」だね。一番近い駅を調べるロボ♪`);
     }
 
     if (p.to && $("destination")) $("destination").value = p.to;
@@ -1232,7 +1307,7 @@ function renderAgentReply(origin, destination, preference, shouldAutoSpeak) {
 
   if (!best) {
     stepNavActive = false;
-    const msg = "ごめんねロボ、その条件のルートが見つからなかったよ。別の場所を教えてね。";
+    const msg = "ルートが見つかりませんでした。別の場所を教えてください。";
     if ($("aiReplyLead")) $("aiReplyLead").textContent = msg;
     if ($("aiReplyHighlights")) $("aiReplyHighlights").innerHTML = "";
     speechScript = msg;
@@ -1348,7 +1423,7 @@ if ($("searchForm")) {
 
     setCharacterState(
       "thinking",
-      `一番近い駅を確認して、${destination || "目的地"}までの最初のステップを調べているよ♪`
+      `一番近い駅を確認して、${destination || "目的地"}までのルートを調べているよ♪`
     );
     if ($("emptyState")) $("emptyState").classList.add("hidden");
     if ($("errorState")) $("errorState").classList.add("hidden");
@@ -1398,12 +1473,9 @@ if ($("searchForm")) {
         $("errorState").textContent = "エラー: " + err.message;
         $("errorState").classList.remove("hidden");
       }
-      setCharacterState("error", "ごめんねロボ、エラーが起きたよ。もう一度試してね。");
+      setCharacterState("error", "エラーが起きたよ。もう一度試してね。");
       if (handsFreeEnabled && currentMode === "voice") {
-        sayShortPhrase(
-          "ごめんねロボ、エラーが起きたよ。もう一度話しかけてね。",
-          true
-        );
+        sayShortPhrase("エラーが起きました。もう一度話しかけてください。", true);
       }
     } finally {
       if ($("submitBtn")) $("submitBtn").disabled = false;
