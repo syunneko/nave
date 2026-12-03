@@ -21,8 +21,8 @@ type SubscriptionPlan = "free" | "plus";
 
 interface UserSubscriptionRecord {
   plan: SubscriptionPlan;
-  stripeCustomerId?: string;
-  stripeSubscriptionId?: string;
+  stripeCustomerId?: string | undefined;
+  stripeSubscriptionId?: string | undefined;
   date: string;
   searchCount: number;
   chatCount: number;
@@ -43,6 +43,8 @@ function getUserSub(userId = "guest_user"): UserSubscriptionRecord {
   if (!existing) {
     const initial: UserSubscriptionRecord = {
       plan: "free",
+      stripeCustomerId: undefined,
+      stripeSubscriptionId: undefined,
       date: today,
       searchCount: 0,
       chatCount: 0,
@@ -346,7 +348,7 @@ interface RouteLeg {
   durationMinutes: number;
   boardAt: string;
   alightAt: string;
-  note?: string;
+  note?: string | undefined;
 }
 
 interface RouteCandidate {
@@ -356,6 +358,51 @@ interface RouteCandidate {
   fareYen: number;
   transfers: number;
   legs: RouteLeg[];
+}
+
+function normalizeMode(raw: unknown): RouteLeg["mode"] {
+  if (raw === "flight" || raw === "train" || raw === "bus" || raw === "walk") {
+    return raw;
+  }
+  return "train";
+}
+
+function normalizeCandidate(raw: unknown, fallbackId: string): RouteCandidate | null {
+  if (!raw || typeof raw !== "object") return null;
+  const obj = raw as Record<string, unknown>;
+  const rawLegs = Array.isArray(obj.legs) ? obj.legs : [];
+  const legs: RouteLeg[] = rawLegs.map((item) => {
+    const leg = (item && typeof item === "object"
+      ? item
+      : {}) as Record<string, unknown>;
+    return {
+      mode: normalizeMode(leg.mode),
+      lineName: typeof leg.lineName === "string" && leg.lineName ? leg.lineName : "移動",
+      durationMinutes:
+        typeof leg.durationMinutes === "number" && Number.isFinite(leg.durationMinutes)
+          ? leg.durationMinutes
+          : 15,
+      boardAt: typeof leg.boardAt === "string" ? leg.boardAt : "出発地点",
+      alightAt: typeof leg.alightAt === "string" ? leg.alightAt : "到着地点",
+      note: typeof leg.note === "string" ? leg.note : undefined,
+    };
+  });
+
+  return {
+    routeId: typeof obj.routeId === "string" && obj.routeId ? obj.routeId : fallbackId,
+    summary: typeof obj.summary === "string" && obj.summary ? obj.summary : "おすすめ経路",
+    durationMinutes:
+      typeof obj.durationMinutes === "number" && Number.isFinite(obj.durationMinutes)
+        ? obj.durationMinutes
+        : 30,
+    fareYen:
+      typeof obj.fareYen === "number" && Number.isFinite(obj.fareYen) ? obj.fareYen : 500,
+    transfers:
+      typeof obj.transfers === "number" && Number.isFinite(obj.transfers)
+        ? obj.transfers
+        : 1,
+    legs,
+  };
 }
 
 function buildFallbackRoutes(
@@ -414,38 +461,39 @@ function buildFallbackRoutes(
         durationMinutes: 12,
         boardAt: `${toLabel}周辺バス停`,
         alightAt: toLabel,
+        note: undefined,
       },
     ],
   };
 
-  const list = includeFlight
-    ? [
-        mainRoute,
-        {
-          routeId: "B",
-          summary: `${fromLabel}から${toLabel}への空路・空港連絡ルート`,
-          durationMinutes: 75,
-          fareYen: 14800,
-          transfers: 2,
-          legs: [
-            {
-              mode: "train",
-              lineName: "空港アクセス線",
-              durationMinutes: 25,
-              boardAt: fromLabel,
-              alightAt: "最寄り空港",
-            },
-            {
-              mode: "flight",
-              lineName: "国内線フライト",
-              durationMinutes: 50,
-              boardAt: "最寄り空港",
-              alightAt: `${toLabel}の最寄り空港・駅`,
-              note: "搭乗手続きの余裕時間をご確認ください。",
-            },
-          ],
-        },
-      ]
+  const flightAlt: RouteCandidate = {
+    routeId: "B",
+    summary: `${fromLabel}から${toLabel}への空路・空港連絡ルート`,
+    durationMinutes: 75,
+    fareYen: 14800,
+    transfers: 2,
+    legs: [
+      {
+        mode: "train",
+        lineName: "空港アクセス線",
+        durationMinutes: 25,
+        boardAt: fromLabel,
+        alightAt: "最寄り空港",
+        note: undefined,
+      },
+      {
+        mode: "flight",
+        lineName: "国内線フライト",
+        durationMinutes: 50,
+        boardAt: "最寄り空港",
+        alightAt: `${toLabel}の最寄り空港・駅`,
+        note: "搭乗手続きの余裕時間をご確認ください。",
+      },
+    ],
+  };
+
+  const list: RouteCandidate[] = includeFlight
+    ? [mainRoute, flightAlt]
     : [mainRoute, busAlt];
 
   const sorted = [...list].sort((a, b) =>
@@ -456,7 +504,7 @@ function buildFallbackRoutes(
 
   return {
     candidates: list,
-    bestRouteId: sorted[0]?.routeId || "A",
+    bestRouteId: sorted[0]?.routeId ?? "A",
   };
 }
 
@@ -542,19 +590,29 @@ app.post("/api/search", async (req, res) => {
 
     const rawText = (response.text || "").trim();
     const jsonMatch = rawText.match(/\{[\s\S]*\}/);
-    const parsed = jsonMatch ? JSON.parse(jsonMatch[0]) : null;
+    const parsed = jsonMatch
+      ? (JSON.parse(jsonMatch[0]) as Record<string, unknown>)
+      : null;
 
-    if (
-      parsed &&
-      Array.isArray(parsed.candidates) &&
-      parsed.candidates.length > 0
-    ) {
-      res.json({
-        candidates: parsed.candidates,
-        bestRouteId: parsed.bestRouteId || parsed.candidates[0].routeId || "A",
-        usage: { searchCount: sub.searchCount, chatCount: sub.chatCount },
-      });
-      return;
+    if (parsed && Array.isArray(parsed.candidates) && parsed.candidates.length > 0) {
+      const normalized = parsed.candidates
+        .map((c, idx) => normalizeCandidate(c, idx === 0 ? "A" : "B"))
+        .filter((c): c is RouteCandidate => c !== null);
+
+      const firstCandidate = normalized[0];
+      if (firstCandidate) {
+        const bestRouteId =
+          typeof parsed.bestRouteId === "string" && parsed.bestRouteId
+            ? parsed.bestRouteId
+            : firstCandidate.routeId;
+
+        res.json({
+          candidates: normalized,
+          bestRouteId,
+          usage: { searchCount: sub.searchCount, chatCount: sub.chatCount },
+        });
+        return;
+      }
     }
 
     res.json({
