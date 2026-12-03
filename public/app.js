@@ -5,6 +5,7 @@ let bestId = "";
 let selectedId = "";
 let originCoords = null;
 let speechScript = "";
+let lastSpokenPhrase = "";
 let isSpeaking = false;
 let autoSpeak = false;
 let handsFreeEnabled = false;
@@ -94,9 +95,17 @@ function prettifySpeechText(rawText) {
 
 function sayShortPhrase(phrase, continueListeningAfter = false) {
   if (!("speechSynthesis" in window) || !phrase) return;
-  speechSynthesis.cancel();
+  const formatted = prettifySpeechText(phrase);
+  if (!formatted) return;
 
-  const utterance = new SpeechSynthesisUtterance(prettifySpeechText(phrase));
+  if (isSpeaking && formatted === lastSpokenPhrase) {
+    return;
+  }
+
+  speechSynthesis.cancel();
+  lastSpokenPhrase = formatted;
+
+  const utterance = new SpeechSynthesisUtterance(formatted);
   const robotVoice = pickRobotJapaneseVoice();
   if (robotVoice) utterance.voice = robotVoice;
 
@@ -114,7 +123,11 @@ function sayShortPhrase(phrase, continueListeningAfter = false) {
   utterance.onend = utterance.onerror = () => {
     stopSpeech();
     if (continueListeningAfter && handsFreeEnabled && currentMode === "voice") {
-      setTimeout(() => startVoice(), 350);
+      setTimeout(() => {
+        if (!isListening && !isSpeaking && currentMode === "voice") {
+          startVoice();
+        }
+      }, 650);
     }
   };
   speechSynthesis.speak(utterance);
@@ -460,6 +473,7 @@ setCharacterState("idle", "ピピッ♪ ぼくナビロボ！おしゃべりも�
 function stopSpeech() {
   if ("speechSynthesis" in window) speechSynthesis.cancel();
   isSpeaking = false;
+  lastSpokenPhrase = "";
   if ($("speakBtn")) $("speakBtn").textContent = "🔊 読み上げ";
   if ($("speakingIndicator")) $("speakingIndicator").classList.replace("flex", "hidden");
   if (!isListening) setCharacterState("idle");
@@ -790,6 +804,9 @@ function extractDestinationFromNearbyQuery(text) {
 
 function isNearbyOrInfoQuestion(text) {
   const s = text.trim();
+  if (/^(六本松駅|博多駅|天神駅|.+?駅)(?:から|より)$/.test(s)) {
+    return true;
+  }
   const asksNearby =
     /(近くの|ちかくの|最寄りの|もよりの|周辺の|付近の|一番近い|いちばん近い)/.test(s);
   const asksTransitStop = /(駅|バス|バス停|停留所|乗り場|のりば|電車|路線|何時)/.test(s);
@@ -833,20 +850,19 @@ function getActiveRoute() {
 }
 
 async function handleCasualConversation(spokenText) {
-  setCharacterState("thinking", `「${spokenText}」だね♪ 近くの駅や時刻を調べているよ！`);
+  const currentOriginBefore = $("origin") ? $("origin").value.trim() : "";
+  setCharacterState(
+    "thinking",
+    `「${spokenText}」だね♪ ${currentOriginBefore || "周辺"}の情報を確認しているよ！`
+  );
   if ($("voiceStatus")) {
-    $("voiceStatus").textContent = "ナビロボが近くの駅・所要時間・発車時刻を確認中...";
+    $("voiceStatus").textContent = "ナビロボが出発地・周辺駅・時刻を確認中...";
   }
 
   const isNearbyQuery = isNearbyOrInfoQuestion(spokenText);
   let nearbyData = { currentTimeJst: "", stations: [], busStops: [] };
-  if (isNearbyQuery) {
-    if (!originCoords) {
-      await fetchGpsOrigin();
-    }
-    if (originCoords) {
-      nearbyData = await fetchNearbyStops(originCoords[0], originCoords[1], 1200);
-    }
+  if (isNearbyQuery && originCoords) {
+    nearbyData = await fetchNearbyStops(originCoords[0], originCoords[1], 1200);
   }
 
   const extractedDest = extractDestinationFromNearbyQuery(spokenText);
@@ -914,8 +930,9 @@ async function handleCasualConversation(spokenText) {
       sayShortPhrase(reply, handsFreeEnabled);
     }
   } catch {
-    const fallback =
-      "ピピッ♪ ちょっと繋がりにくかったけど、もう一回話しかけてくれると嬉しいロボ！";
+    const fallback = currentOrigin
+      ? `ピピッ♪ ${currentOrigin}からの案内だね！どこまで行くか教えてくれれば、乗れる電車やバスの目安を案内するよロボ♪`
+      : "ピピッ♪ ちょっと繋がりにくかったけど、もう一回話しかけてくれると嬉しいロボ！";
     speechScript = fallback;
     setCharacterState("idle", fallback);
     if (currentMode === "voice") {
@@ -961,15 +978,27 @@ function parseVoice(text) {
   else if (/(最短|早い|早く|速い|速く|一番早い)/.test(s))
     searchSettings.preference = "shortest";
 
+  const mFromOnly = s.match(/^(.+?)(?:から|より)$/);
   const m = s.match(
     /(.+?)から\s*(.+?)(?:まで|へ|に|にいく|に行く|に行きたい|への|の最短|の最安|のルート|ルート|経路|行き方|に行くのを|にいくのを|を手伝って|に変えて|に変更|$)/
   );
-  if (m) {
-    if (/(今いるところ|いまいるところ|現在地|ここ|今いる場所)/.test(m[1])) useGps = true;
-    else from = m[1].trim();
+
+  if (m && m[2] && m[2].trim()) {
+    if (/(今いるところ|いまいるところ|現在地|ここ|今いる場所)/.test(m[1])) {
+      useGps = true;
+    } else {
+      from = m[1].trim();
+    }
     to = m[2]
       .replace(/(?:に行くのを|にいくのを|を手伝って|案内して|に変えて|に変更).*/, "")
       .trim();
+  } else if (mFromOnly && mFromOnly[1]) {
+    const rawFrom = mFromOnly[1].trim();
+    if (/(今いるところ|いまいるところ|現在地|ここ|今いる場所)/.test(rawFrom)) {
+      useGps = true;
+    } else {
+      from = rawFrom;
+    }
   } else {
     const mChange = s.match(/(.+?)(?:に変えて|に変更|にかえて)(?:$|\s)/);
     const mTo = s.match(
@@ -1141,15 +1170,15 @@ function startVoice() {
       return;
     }
 
-    if (!isTransitIntent(spoken)) {
-      await handleCasualConversation(spoken);
-      return;
-    }
-
     const p = parseVoice(spoken);
     const changingMidway = stepNavActive && isRouteChangeRequest(spoken);
 
-    if (!p.to && !changingMidway) {
+    if (p.from && $("origin")) {
+      $("origin").value = p.from;
+      originCoords = null;
+    }
+
+    if (!isTransitIntent(spoken) || (!p.to && !changingMidway)) {
       await handleCasualConversation(spoken);
       return;
     }
@@ -1167,9 +1196,6 @@ function startVoice() {
 
     if (p.useGps || (!changingMidway && !p.from && !($("origin") && $("origin").value.trim()))) {
       await fetchGpsOrigin();
-    } else if (p.from && $("origin")) {
-      $("origin").value = p.from;
-      originCoords = null;
     }
 
     if ($("userNote")) {
