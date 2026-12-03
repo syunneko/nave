@@ -34,6 +34,11 @@ interface NearbyStop {
   kind: "station" | "bus_stop";
   name: string;
   distanceMeters: number;
+  walkMinutes: number;
+  boardBufferMinutes: number;
+  estimatedReachMinutes: number;
+  estimatedArrivalTimeJst: string;
+  upcomingDeparturesJst: string[];
   operator?: string | undefined;
 }
 
@@ -41,6 +46,82 @@ const OVERPASS_ENDPOINTS = [
   "https://overpass-api.de/api/interpreter",
   "https://overpass.kumi.systems/api/interpreter",
 ];
+
+function getNowJstMinutesOfDay(date = new Date()): {
+  timeText: string;
+  minutesOfDay: number;
+} {
+  const parts = new Intl.DateTimeFormat("ja-JP", {
+    timeZone: "Asia/Tokyo",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).formatToParts(date);
+
+  const hour = Number(parts.find((p) => p.type === "hour")?.value ?? "0");
+  const minute = Number(parts.find((p) => p.type === "minute")?.value ?? "0");
+  const minutesOfDay = hour * 60 + minute;
+
+  return {
+    timeText: `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`,
+    minutesOfDay,
+  };
+}
+
+function formatMinutesOfDayToTime(totalMinutes: number): string {
+  const wrapped = ((totalMinutes % 1440) + 1440) % 1440;
+  const h = Math.floor(wrapped / 60);
+  const m = wrapped % 60;
+  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+}
+
+function estimateUpcomingDepartures(
+  kind: "station" | "bus_stop",
+  nowMinutesOfDay: number,
+  reachMinutes: number
+): string[] {
+  const earliestBoardMinutes = nowMinutesOfDay + reachMinutes;
+  const headway = kind === "station" ? 8 : 12;
+  const firstDeparture =
+    Math.ceil(earliestBoardMinutes / headway) * headway;
+
+  return [
+    formatMinutesOfDayToTime(firstDeparture),
+    formatMinutesOfDayToTime(firstDeparture + headway),
+    formatMinutesOfDayToTime(firstDeparture + headway * 2),
+  ];
+}
+
+function enrichNearbyStop(
+  base: {
+    kind: "station" | "bus_stop";
+    name: string;
+    distanceMeters: number;
+    operator?: string | undefined;
+  },
+  nowMinutesOfDay: number
+): NearbyStop {
+  const walkMinutes = Math.max(1, Math.ceil(base.distanceMeters / 75));
+  const boardBufferMinutes = base.kind === "station" ? 3 : 2;
+  const estimatedReachMinutes = walkMinutes + boardBufferMinutes;
+  const estimatedArrivalTimeJst = formatMinutesOfDayToTime(
+    nowMinutesOfDay + estimatedReachMinutes
+  );
+  const upcomingDeparturesJst = estimateUpcomingDepartures(
+    base.kind,
+    nowMinutesOfDay,
+    estimatedReachMinutes
+  );
+
+  return {
+    ...base,
+    walkMinutes,
+    boardBufferMinutes,
+    estimatedReachMinutes,
+    estimatedArrivalTimeJst,
+    upcomingDeparturesJst,
+  };
+}
 
 function normalizeMode(raw: unknown): RouteLeg["mode"] {
   if (raw === "flight" || raw === "train" || raw === "bus" || raw === "walk") {
@@ -115,7 +196,7 @@ function calcDistanceMeters(
 async function queryOverpassEndpoint(
   endpoint: string,
   query: string
-): Promise<{ stations: NearbyStop[]; busStops: NearbyStop[] } | null> {
+): Promise<unknown | null> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 7000);
 
@@ -130,14 +211,7 @@ async function queryOverpassEndpoint(
     });
 
     if (!res.ok) return null;
-    return (await res.json()) as unknown as {
-      elements?: Array<{
-        lat?: number;
-        lon?: number;
-        center?: { lat?: number; lon?: number };
-        tags?: Record<string, string>;
-      }>;
-    } as unknown as { stations: NearbyStop[]; busStops: NearbyStop[] };
+    return (await res.json()) as unknown;
   } catch {
     return null;
   } finally {
@@ -149,7 +223,12 @@ async function fetchNearbyStopsFromOverpass(
   lat: number,
   lng: number,
   radiusMeters = 1200
-): Promise<{ stations: NearbyStop[]; busStops: NearbyStop[] }> {
+): Promise<{
+  currentTimeJst: string;
+  stations: NearbyStop[];
+  busStops: NearbyStop[];
+}> {
+  const { timeText, minutesOfDay } = getNowJstMinutesOfDay();
   const query = `
 [out:json][timeout:8];
 (
@@ -171,8 +250,12 @@ out center tags;
 
   for (const endpoint of OVERPASS_ENDPOINTS) {
     const attempt = await queryOverpassEndpoint(endpoint, query);
-    if (attempt && Array.isArray((attempt as { elements?: unknown }).elements)) {
-      rawData = attempt as unknown as {
+    if (
+      attempt &&
+      typeof attempt === "object" &&
+      Array.isArray((attempt as { elements?: unknown }).elements)
+    ) {
+      rawData = attempt as {
         elements?: Array<{
           lat?: number;
           lon?: number;
@@ -185,12 +268,28 @@ out center tags;
   }
 
   if (!rawData) {
-    return { stations: [], busStops: [] };
+    return { currentTimeJst: timeText, stations: [], busStops: [] };
   }
 
   const elements = Array.isArray(rawData.elements) ? rawData.elements : [];
-  const stationMap = new Map<string, NearbyStop>();
-  const busMap = new Map<string, NearbyStop>();
+  const stationMap = new Map<
+    string,
+    {
+      kind: "station";
+      name: string;
+      distanceMeters: number;
+      operator?: string | undefined;
+    }
+  >();
+  const busMap = new Map<
+    string,
+    {
+      kind: "bus_stop";
+      name: string;
+      distanceMeters: number;
+      operator?: string | undefined;
+    }
+  >();
 
   for (const el of elements) {
     const tags = el.tags || {};
@@ -233,12 +332,15 @@ out center tags;
 
   const stations = [...stationMap.values()]
     .sort((a, b) => a.distanceMeters - b.distanceMeters)
-    .slice(0, 5);
+    .slice(0, 5)
+    .map((s) => enrichNearbyStop(s, minutesOfDay));
+
   const busStops = [...busMap.values()]
     .sort((a, b) => a.distanceMeters - b.distanceMeters)
-    .slice(0, 5);
+    .slice(0, 5)
+    .map((b) => enrichNearbyStop(b, minutesOfDay));
 
-  return { stations, busStops };
+  return { currentTimeJst: timeText, stations, busStops };
 }
 
 function buildFallbackRoutes(
@@ -385,6 +487,7 @@ app.post("/api/chat", async (req, res) => {
     originCoords?: [number, number] | null;
     destinationHint?: string;
     nearbyStops?: {
+      currentTimeJst?: string;
       stations?: NearbyStop[];
       busStops?: NearbyStop[];
     } | null;
@@ -396,6 +499,8 @@ app.post("/api/chat", async (req, res) => {
     return;
   }
 
+  const { timeText: nowJst } = getNowJstMinutesOfDay();
+  const currentTimeLabel = nearbyStops?.currentTimeJst || nowJst;
   const destText = destinationHint.trim();
   const coordsText =
     Array.isArray(originCoords) && originCoords.length === 2
@@ -406,7 +511,9 @@ app.post("/api/chat", async (req, res) => {
     ? nearbyStops.stations
         .map(
           (s) =>
-            `${s.name}（約${s.distanceMeters}m${
+            `${s.name}（約${s.distanceMeters}m・徒歩約${s.walkMinutes}分・乗り場到達見込み${
+              s.estimatedArrivalTimeJst
+            }・間に合う発車目安 ${s.upcomingDeparturesJst.join(" / ")}${
               s.operator ? `・${s.operator}` : ""
             }）`
         )
@@ -417,7 +524,9 @@ app.post("/api/chat", async (req, res) => {
     ? nearbyStops.busStops
         .map(
           (b) =>
-            `${b.name}（約${b.distanceMeters}m${
+            `${b.name}（約${b.distanceMeters}m・徒歩約${b.walkMinutes}分・バス停着見込み${
+              b.estimatedArrivalTimeJst
+            }・間に合う発車目安 ${b.upcomingDeparturesJst.join(" / ")}${
               b.operator ? `・${b.operator}` : ""
             }）`
         )
@@ -426,16 +535,16 @@ app.post("/api/chat", async (req, res) => {
 
   const fallbackReply =
     stationSummary || busSummary
-      ? `ピピッ♪ GPSから近くの乗り場を調べたよロボ！${
+      ? `ピピッ♪ いま（${currentTimeLabel}）から行ける近くの乗り場を調べたよロボ！${
           stationSummary ? `近くの駅：${stationSummary}。` : ""
         }${busSummary ? `近くのバス停：${busSummary}。` : ""}${
           destText
-            ? `${destText}へ行くなら、この近くの駅やバス停から乗れる路線を確認しようね♪`
-            : "行きたい場所を教えてくれれば、乗れるバスや電車も案内するよ♪"
+            ? `${destText}へ行くなら、この到着見込み時刻に合わせて乗れる電車・バスを確認しようね♪`
+            : "行きたい方面を教えてくれれば、どの電車・バスに乗るとスムーズかも案内するよ♪"
         }`
       : destText
-      ? `ピピッ♪ 近くの駅やバス停を確認して、${destText}へ向かう電車やバスの候補を調べたよロボ。出発地の最寄り駅・バス停から路線を確認して、案内画面で詳しく検索するのもおすすめだよ♪`
-      : "ピピッ♪ 近くの駅やバス停を探すときは、現在地や周辺エリアから最寄りの駅・バス停を確認して、行きたい場所への電車やバスを案内するよロボ。行きたい場所があれば教えてね♪";
+      ? `ピピッ♪ いま（${currentTimeLabel}）から${destText}へ向かうなら、近くの駅やバス停までの徒歩時間と発車時刻を確認して動くのがおすすめだロボ。案内画面で詳しいルートも検索できるよ♪`
+      : `ピピッ♪ いま（${currentTimeLabel}）から近くの駅やバス停までの移動時間と、間に合う電車・バスの時刻を案内するよロボ。行きたい場所があれば教えてね♪`;
 
   const effectiveApiKey = (process.env.GEMINI_API_KEY || "").trim();
   if (!effectiveApiKey) {
@@ -459,9 +568,10 @@ app.post("/api/chat", async (req, res) => {
             {
               text: [
                 cleanMessage,
+                `（現在時刻: ${currentTimeLabel}）`,
                 coordsText ? `（測位座標: ${coordsText}）` : "",
-                stationSummary ? `（GPS周辺駅: ${stationSummary}）` : "",
-                busSummary ? `（GPS周辺バス停: ${busSummary}）` : "",
+                stationSummary ? `（GPS周辺駅と到着・発車目安: ${stationSummary}）` : "",
+                busSummary ? `（GPS周辺バス停と到着・発車目安: ${busSummary}）` : "",
                 destText ? `（行きたい場所・目的地候補: ${destText}）` : "",
               ]
                 .filter(Boolean)
@@ -474,14 +584,14 @@ app.post("/api/chat", async (req, res) => {
         systemInstruction: [
           "あなたは明るく親しみやすい案内ロボット『ナビロボ』です。",
           "語尾は『〜だロボ』『〜だよ』『〜ね♪』などを自然に使い、音声読み上げでも聞き取りやすい日本語で返答してください。",
-          "GPS周辺駅・GPS周辺バス停のデータが渡されている場合は、具体的な駅名・バス停名と距離（約〇m）を優先して伝えてください。",
-          "駅・バス停リストが空でも現在地住所や座標・出発地がある場合は、その周辺にある代表的な駅・バス停や路線の目安を案内してください。",
-          "行きたい場所（目的地候補）が指定されている場合は、その近くの駅・バス停から乗れる電車・バスの路線や乗り継ぎの考え方・目安時間を案内してください。目的地がまだ決まっていない場合は『どこに行きたいか教えてね♪』と促してください。",
+          "現在時刻と各駅・バス停の『徒歩約〇分』『乗り場到達見込み〇〇:〇〇』『間に合う発車目安』が渡されている場合は、単なる最寄り駅名だけでなく『現在地から駅までの時間』と『今（〇〇:〇〇）から間に合う電車の時刻目安』を必ず伝えてください。",
+          "発車時刻は簡易計算の目安であることも簡潔に添え、正確な時刻は公式時刻表で確認するよう案内してください。",
+          "行きたい場所（目的地候補）が指定されている場合は、その駅・バス停から乗れる路線や乗り継ぎの目安も伝えてください。",
           activeRouteSummary ? `現在の案内状況：${activeRouteSummary}` : "",
         ]
           .filter(Boolean)
           .join("\n"),
-        maxOutputTokens: 420,
+        maxOutputTokens: 460,
         temperature: 0.4,
       },
     });
