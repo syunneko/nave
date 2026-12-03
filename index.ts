@@ -30,6 +30,13 @@ interface RouteCandidate {
   legs: RouteLeg[];
 }
 
+interface NearbyStop {
+  kind: "station" | "bus_stop";
+  name: string;
+  distanceMeters: number;
+  operator?: string | undefined;
+}
+
 function normalizeMode(raw: unknown): RouteLeg["mode"] {
   if (raw === "flight" || raw === "train" || raw === "bus" || raw === "walk") {
     return raw;
@@ -78,6 +85,125 @@ function normalizeCandidate(raw: unknown, fallbackId: string): RouteCandidate | 
         : 1,
     legs,
   };
+}
+
+function calcDistanceMeters(
+  lat1: number,
+  lon1: number,
+  lat2: number,
+  lon2: number
+): number {
+  const R = 6371000;
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) *
+      Math.cos(toRad(lat2)) *
+      Math.sin(dLon / 2) *
+      Math.sin(dLon / 2);
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return Math.round(R * c);
+}
+
+async function fetchNearbyStopsFromOverpass(
+  lat: number,
+  lng: number,
+  radiusMeters = 1200
+): Promise<{ stations: NearbyStop[]; busStops: NearbyStop[] }> {
+  const query = `
+[out:json][timeout:10];
+(
+  nwr(around:${radiusMeters},${lat},${lng})["railway"~"station|halt|subway_entrance|tram_stop"];
+  nwr(around:${radiusMeters},${lat},${lng})["highway"="bus_stop"];
+  nwr(around:${radiusMeters},${lat},${lng})["public_transport"="platform"]["bus"="yes"];
+);
+out center tags;
+`.trim();
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+
+  try {
+    const res = await fetch("https://overpass-api.de/api/interpreter", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
+      },
+      body: `data=${encodeURIComponent(query)}`,
+      signal: controller.signal,
+    });
+
+    if (!res.ok) {
+      return { stations: [], busStops: [] };
+    }
+
+    const data = (await res.json()) as {
+      elements?: Array<{
+        lat?: number;
+        lon?: number;
+        center?: { lat?: number; lon?: number };
+        tags?: Record<string, string>;
+      }>;
+    };
+
+    const elements = Array.isArray(data.elements) ? data.elements : [];
+    const stationMap = new Map<string, NearbyStop>();
+    const busMap = new Map<string, NearbyStop>();
+
+    for (const el of elements) {
+      const tags = el.tags || {};
+      const name = (tags["name:ja"] || tags.name || "").trim();
+      if (!name) continue;
+
+      const elLat = typeof el.lat === "number" ? el.lat : el.center?.lat;
+      const elLon = typeof el.lon === "number" ? el.lon : el.center?.lon;
+      if (typeof elLat !== "number" || typeof elLon !== "number") continue;
+
+      const distanceMeters = calcDistanceMeters(lat, lng, elLat, elLon);
+      const operator = (tags.operator || tags.network || "").trim() || undefined;
+      const isStation = Boolean(
+        tags.railway &&
+          /station|halt|subway_entrance|tram_stop/.test(tags.railway)
+      );
+
+      if (isStation) {
+        const prev = stationMap.get(name);
+        if (!prev || distanceMeters < prev.distanceMeters) {
+          stationMap.set(name, {
+            kind: "station",
+            name,
+            distanceMeters,
+            operator,
+          });
+        }
+      } else {
+        const prev = busMap.get(name);
+        if (!prev || distanceMeters < prev.distanceMeters) {
+          busMap.set(name, {
+            kind: "bus_stop",
+            name,
+            distanceMeters,
+            operator,
+          });
+        }
+      }
+    }
+
+    const stations = [...stationMap.values()]
+      .sort((a, b) => a.distanceMeters - b.distanceMeters)
+      .slice(0, 5);
+    const busStops = [...busMap.values()]
+      .sort((a, b) => a.distanceMeters - b.distanceMeters)
+      .slice(0, 5);
+
+    return { stations, busStops };
+  } catch {
+    return { stations: [], busStops: [] };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function buildFallbackRoutes(
@@ -183,6 +309,32 @@ function buildFallbackRoutes(
   };
 }
 
+app.post("/api/nearby", async (req, res) => {
+  const { lat, lng, radiusMeters = 1200 } = (req.body || {}) as {
+    lat?: number;
+    lng?: number;
+    radiusMeters?: number;
+  };
+
+  if (
+    typeof lat !== "number" ||
+    typeof lng !== "number" ||
+    !Number.isFinite(lat) ||
+    !Number.isFinite(lng)
+  ) {
+    res.status(400).json({ error: "有効な緯度・経度を指定してください。" });
+    return;
+  }
+
+  const safeRadius =
+    typeof radiusMeters === "number" && Number.isFinite(radiusMeters)
+      ? Math.max(300, Math.min(3000, Math.round(radiusMeters)))
+      : 1200;
+
+  const result = await fetchNearbyStopsFromOverpass(lat, lng, safeRadius);
+  res.json(result);
+});
+
 app.post("/api/chat", async (req, res) => {
   const {
     message,
@@ -190,12 +342,17 @@ app.post("/api/chat", async (req, res) => {
     activeRouteSummary = "",
     originCoords = null,
     destinationHint = "",
+    nearbyStops = null,
   } = (req.body || {}) as {
     message?: string;
     history?: Array<{ role: "user" | "assistant"; text: string }>;
     activeRouteSummary?: string;
     originCoords?: [number, number] | null;
     destinationHint?: string;
+    nearbyStops?: {
+      stations?: NearbyStop[];
+      busStops?: NearbyStop[];
+    } | null;
   };
 
   const cleanMessage = (message || "").trim();
@@ -210,9 +367,40 @@ app.post("/api/chat", async (req, res) => {
       ? `緯度 ${originCoords[0]}, 経度 ${originCoords[1]}`
       : "";
 
-  const fallbackReply = destText
-    ? `ピピッ♪ 近くの駅やバス停を確認して、${destText}へ向かう電車やバスの候補を調べたよロボ。出発地の最寄り駅・バス停から路線を確認して、案内画面で詳しく検索するのもおすすめだよ♪`
-    : `ピピッ♪ 近くの駅やバス停を探すときは、現在地や周辺エリアから最寄りの駅・バス停を確認して、行きたい場所への電車やバスを案内するよロボ。行きたい場所があれば教えてね♪`;
+  const stationSummary = Array.isArray(nearbyStops?.stations)
+    ? nearbyStops.stations
+        .map(
+          (s) =>
+            `${s.name}（約${s.distanceMeters}m${
+              s.operator ? `・${s.operator}` : ""
+            }）`
+        )
+        .join("、")
+    : "";
+
+  const busSummary = Array.isArray(nearbyStops?.busStops)
+    ? nearbyStops.busStops
+        .map(
+          (b) =>
+            `${b.name}（約${b.distanceMeters}m${
+              b.operator ? `・${b.operator}` : ""
+            }）`
+        )
+        .join("、")
+    : "";
+
+  const fallbackReply =
+    stationSummary || busSummary
+      ? `ピピッ♪ GPSから近くの乗り場を調べたよロボ！${
+          stationSummary ? `近くの駅：${stationSummary}。` : ""
+        }${busSummary ? `近くのバス停：${busSummary}。` : ""}${
+          destText
+            ? `${destText}へ行くなら、この近くの駅やバス停から乗れる路線を確認しようね♪`
+            : "行きたい場所を教えてくれれば、乗れるバスや電車も案内するよ♪"
+        }`
+      : destText
+      ? `ピピッ♪ 近くの駅やバス停を確認して、${destText}へ向かう電車やバスの候補を調べたよロボ。出発地の最寄り駅・バス停から路線を確認して、案内画面で詳しく検索するのもおすすめだよ♪`
+      : "ピピッ♪ 近くの駅やバス停を探すときは、現在地や周辺エリアから最寄りの駅・バス停を確認して、行きたい場所への電車やバスを案内するよロボ。行きたい場所があれば教えてね♪";
 
   const effectiveApiKey = (process.env.GEMINI_API_KEY || "").trim();
   if (!effectiveApiKey) {
@@ -237,6 +425,8 @@ app.post("/api/chat", async (req, res) => {
               text: [
                 cleanMessage,
                 coordsText ? `（測位座標: ${coordsText}）` : "",
+                stationSummary ? `（GPS周辺駅: ${stationSummary}）` : "",
+                busSummary ? `（GPS周辺バス停: ${busSummary}）` : "",
                 destText ? `（行きたい場所・目的地候補: ${destText}）` : "",
               ]
                 .filter(Boolean)
@@ -249,16 +439,14 @@ app.post("/api/chat", async (req, res) => {
         systemInstruction: [
           "あなたは明るく親しみやすい案内ロボット『ナビロボ』です。",
           "語尾は『〜だロボ』『〜だよ』『〜ね♪』などを自然に使い、音声読み上げでも聞き取りやすい日本語で返答してください。",
-          "ユーザーから『近くの駅』『近くのバス（バス停）』『乗れるバス・電車』について聞かれた場合は、以下をわかりやすく案内してください：",
-          "1. 近くの駅やバス停の探し方・候補の目安（出発地や座標情報がある場合）",
-          "2. 行きたい場所（目的地）が指定されている場合は、その最寄り駅・バス停から乗れる電車・バス路線や乗り継ぎの考え方・目安時間",
-          "3. 目的地がまだ決まっていない場合は『どこに行きたいか教えてね♪』と促す",
+          "GPS周辺駅・GPS周辺バス停のデータが渡されている場合は、具体的な駅名・バス停名と距離（約〇m）を優先して伝えてください。",
+          "行きたい場所（目的地候補）が指定されている場合は、その近くの駅・バス停から乗れる電車・バスの路線や乗り継ぎの考え方・目安時間を案内してください。目的地がまだ決まっていない場合は『どこに行きたいか教えてね♪』と促してください。",
           activeRouteSummary ? `現在の案内状況：${activeRouteSummary}` : "",
         ]
           .filter(Boolean)
           .join("\n"),
-        maxOutputTokens: 380,
-        temperature: 0.5,
+        maxOutputTokens: 420,
+        temperature: 0.4,
       },
     });
 

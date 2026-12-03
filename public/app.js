@@ -595,6 +595,88 @@ function fetchGpsOrigin() {
   });
 }
 
+async function fetchNearbyStops(lat, lng, radiusMeters = 1200) {
+  try {
+    const res = await fetch("/api/nearby", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ lat, lng, radiusMeters }),
+    });
+    if (!res.ok) return { stations: [], busStops: [] };
+    const data = await res.json();
+    return {
+      stations: Array.isArray(data.stations) ? data.stations : [],
+      busStops: Array.isArray(data.busStops) ? data.busStops : [],
+    };
+  } catch {
+    return { stations: [], busStops: [] };
+  }
+}
+
+function renderNearbyStopsBox(spokenText, reply, nearbyData, destText) {
+  const stations = nearbyData?.stations || [];
+  const busStops = nearbyData?.busStops || [];
+  if (!stations.length && !busStops.length) return;
+
+  if ($("emptyState")) $("emptyState").classList.add("hidden");
+  if ($("errorState")) $("errorState").classList.add("hidden");
+  if ($("resultContainer")) $("resultContainer").classList.remove("hidden");
+  if ($("userQueryBubble")) $("userQueryBubble").textContent = `「${spokenText}」`;
+  if ($("aiReplyLead")) $("aiReplyLead").textContent = reply;
+
+  const stationHtml = stations.length
+    ? stations
+        .map(
+          (s) =>
+            `<li class="flex items-center justify-between py-1 border-b border-slate-100 last:border-b-0">
+              <span class="font-bold text-slate-900">🚉 ${s.name}${
+                s.operator
+                  ? ` <span class="text-xs font-normal text-slate-500">(${s.operator})</span>`
+                  : ""
+              }</span>
+              <span class="text-xs font-extrabold text-sky-700">約${s.distanceMeters}m</span>
+            </li>`
+        )
+        .join("")
+    : `<li class="text-xs text-slate-500 py-1">周辺（半径1.2km）に駅データが見つかりませんでした。</li>`;
+
+  const busHtml = busStops.length
+    ? busStops
+        .map(
+          (b) =>
+            `<li class="flex items-center justify-between py-1 border-b border-slate-100 last:border-b-0">
+              <span class="font-bold text-slate-900">🚌 ${b.name}${
+                b.operator
+                  ? ` <span class="text-xs font-normal text-slate-500">(${b.operator})</span>`
+                  : ""
+              }</span>
+              <span class="text-xs font-extrabold text-amber-700">約${b.distanceMeters}m</span>
+            </li>`
+        )
+        .join("")
+    : `<li class="text-xs text-slate-500 py-1">周辺（半径1.2km）にバス停データが見つかりませんでした。</li>`;
+
+  if ($("aiReplyHighlights")) {
+    $("aiReplyHighlights").innerHTML = `
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+        <div class="bg-sky-50/70 border border-sky-200 rounded-2xl p-3 text-xs sm:text-sm">
+          <p class="font-extrabold text-sky-900 mb-1.5">近くの駅（GPS周辺）</p>
+          <ul>${stationHtml}</ul>
+        </div>
+        <div class="bg-amber-50/70 border border-amber-200 rounded-2xl p-3 text-xs sm:text-sm">
+          <p class="font-extrabold text-amber-900 mb-1.5">近くのバス停（GPS周辺）</p>
+          <ul>${busHtml}</ul>
+        </div>
+      </div>
+      ${
+        destText
+          ? `<p class="text-xs font-bold text-indigo-700 mt-2">💡 「${destText}」までの詳しい乗車ステップを見たいときは「${destText}まで案内して」と話しかけてね！</p>`
+          : ""
+      }
+    `;
+  }
+}
+
 if ($("gpsBtn")) $("gpsBtn").onclick = fetchGpsOrigin;
 if ($("origin")) {
   $("origin").oninput = () => {
@@ -678,6 +760,15 @@ function isTransitIntent(text) {
   return hasFromTo || hasDestinationMove || hasTransitControl;
 }
 
+function getActiveRoute() {
+  return (
+    candidates.find((c) => c.routeId === selectedId) ||
+    candidates.find((c) => c.routeId === bestId) ||
+    candidates[0] ||
+    null
+  );
+}
+
 async function handleCasualConversation(spokenText) {
   setCharacterState("thinking", `「${spokenText}」だね♪ 近くの駅やバスを調べているよ！`);
   if ($("voiceStatus")) {
@@ -685,8 +776,14 @@ async function handleCasualConversation(spokenText) {
   }
 
   const isNearbyQuery = isNearbyOrInfoQuestion(spokenText);
-  if (isNearbyQuery && !originCoords) {
-    await fetchGpsOrigin();
+  let nearbyData = { stations: [], busStops: [] };
+  if (isNearbyQuery) {
+    if (!originCoords) {
+      await fetchGpsOrigin();
+    }
+    if (originCoords) {
+      nearbyData = await fetchNearbyStops(originCoords[0], originCoords[1], 1200);
+    }
   }
 
   const extractedDest = extractDestinationFromNearbyQuery(spokenText);
@@ -728,6 +825,7 @@ async function handleCasualConversation(spokenText) {
         activeRouteSummary: contextLines.join(" / "),
         originCoords,
         destinationHint: currentDest,
+        nearbyStops: nearbyData,
       }),
     });
     const data = await res.json();
@@ -743,6 +841,10 @@ async function handleCasualConversation(spokenText) {
     if ($("resultContainer") && !$("resultContainer").classList.contains("hidden")) {
       if ($("userQueryBubble")) $("userQueryBubble").textContent = `「${spokenText}」`;
       if ($("aiReplyLead")) $("aiReplyLead").textContent = reply;
+    }
+
+    if (isNearbyQuery) {
+      renderNearbyStopsBox(spokenText, reply, nearbyData, currentDest);
     }
 
     if (currentMode === "voice") {
@@ -834,15 +936,6 @@ function parseVoice(text) {
 
   updateSettingsSummary();
   return { useGps, from, to, transportHint };
-}
-
-function getActiveRoute() {
-  return (
-    candidates.find((c) => c.routeId === selectedId) ||
-    candidates.find((c) => c.routeId === bestId) ||
-    candidates[0] ||
-    null
-  );
 }
 
 function presentStep(stepIndex, shouldSpeakNow) {
