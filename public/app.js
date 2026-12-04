@@ -48,6 +48,9 @@ const CHARACTER_PROFILES = {
       thinking: [
         [0, 3], [1, 3], [2, 3], [3, 3],
       ],
+      happy: [
+        [4, 2], [5, 2], [6, 2], [7, 2],
+      ],
       error: [7, 3],
     },
     pitch: 1.15,
@@ -58,23 +61,26 @@ const CHARACTER_PROFILES = {
   koi: {
     id: "koi",
     name: "コイロボ",
-    sources: ["./koi.jpg", "./koi.png"],
+    sources: ["./koi_3.jpg", "./koi_3.png", "./koi_2.jpg", "./koi.jpg", "./koi.png"],
     cols: 4,
     rows: 2,
     frames: {
       idle: [
-        [0, 0], [1, 0], [2, 0], [0, 1], [1, 1], [2, 1],
+        [0, 0], [1, 1], [0, 0], [3, 0],
       ],
       listening: [
-        [2, 0], [3, 0], [2, 0], [1, 0],
+        [1, 0], [0, 1], [1, 0], [3, 0],
       ],
       speaking: [
-        [0, 0], [3, 0], [2, 1], [3, 1],
+        [0, 1], [3, 0], [0, 0], [3, 1],
       ],
       thinking: [
-        [1, 0], [1, 1], [0, 1],
+        [2, 0], [1, 1], [2, 0],
       ],
-      error: [3, 0],
+      happy: [
+        [3, 1], [3, 0], [0, 0], [3, 1],
+      ],
+      error: [2, 1],
     },
     pitch: 1.28,
     rate: 1.04,
@@ -83,10 +89,9 @@ const CHARACTER_PROFILES = {
   },
 };
 
-let currentCharId = localStorage.getItem("navirobo_char_id") || "robo";
-if (!CHARACTER_PROFILES[currentCharId]) currentCharId = "robo";
+let currentCharId = localStorage.getItem("navirobo_char_id") || "koi";
+if (!CHARACTER_PROFILES[currentCharId]) currentCharId = "koi";
 
-// キャラクターごとの透過済みオフスクリーンCanvasをキャッシュ
 const resolvedSpriteCanvasCache = {};
 let activeSpriteCanvas = null;
 
@@ -112,7 +117,7 @@ const MODE_BADGE = {
 };
 
 function getCharProfile() {
-  return CHARACTER_PROFILES[currentCharId] || CHARACTER_PROFILES.robo;
+  return CHARACTER_PROFILES[currentCharId] || CHARACTER_PROFILES.koi;
 }
 
 function pickRobotJapaneseVoice() {
@@ -381,7 +386,7 @@ function renderAllStaticPreviews() {
 }
 
 function resolveCharSpriteImage(charId = currentCharId, onLoaded) {
-  const profile = CHARACTER_PROFILES[charId] || CHARACTER_PROFILES.robo;
+  const profile = CHARACTER_PROFILES[charId] || CHARACTER_PROFILES.koi;
   if (resolvedSpriteCanvasCache[profile.id]) {
     activeSpriteCanvas = resolvedSpriteCanvasCache[profile.id];
     renderAllStaticPreviews();
@@ -421,7 +426,7 @@ window.switchCharacter = (charId, announce = true) => {
 
   resolveCharSpriteImage(charId, () => {
     if (announce) {
-      setCharacterState("idle", profile.switchMsg);
+      setCharacterState("happy", profile.switchMsg);
       sayShortPhrase(profile.switchMsg, false);
     }
   });
@@ -455,7 +460,7 @@ function startIdleAnimation() {
   idleExprTimer = setInterval(() => {
     idx += 1;
     applyCurrent();
-  }, 420);
+  }, 460);
 }
 
 function switchScreen(mode) {
@@ -495,8 +500,12 @@ function setCharacterState(state, bubbleText) {
   const profile = getCharProfile();
 
   stopExprLoops();
-  if (avatar) avatar.classList.remove("char-idle", "char-listening", "char-speaking");
-  if (replyAvatar) replyAvatar.classList.remove("char-idle", "char-listening", "char-speaking");
+  if (avatar) {
+    avatar.classList.remove("char-idle", "char-listening", "char-speaking", "char-happy");
+  }
+  if (replyAvatar) {
+    replyAvatar.classList.remove("char-idle", "char-listening", "char-speaking", "char-happy");
+  }
 
   if (state === "listening") {
     if (avatar) avatar.classList.add("char-listening");
@@ -529,7 +538,7 @@ function setCharacterState(state, bubbleText) {
     talkExprTimer = setInterval(() => {
       idx += 1;
       applyTalk();
-    }, 220);
+    }, 240);
     if (badge) {
       badge.textContent = "💬 お話し中";
       badge.className = "text-[10px] font-bold px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-700";
@@ -546,10 +555,29 @@ function setCharacterState(state, bubbleText) {
     talkExprTimer = setInterval(() => {
       idx += 1;
       applyThink();
-    }, 260);
+    }, 300);
     if (badge) {
       badge.textContent = "🔍 考え中";
       badge.className = "text-[10px] font-bold px-2.5 py-1 rounded-full bg-amber-100 text-amber-800";
+    }
+  } else if (state === "happy") {
+    if (avatar) avatar.classList.add("char-happy");
+    if (replyAvatar) replyAvatar.classList.add("char-happy");
+    const happyFrames = profile.frames.happy || profile.frames.speaking;
+    let idx = 0;
+    const applyHappy = () => {
+      const [col, row] = happyFrames[idx % happyFrames.length];
+      setStandFrame(standSprite, col, row);
+      setStandFrame(replySprite, col, row);
+    };
+    applyHappy();
+    talkExprTimer = setInterval(() => {
+      idx += 1;
+      applyHappy();
+    }, 260);
+    if (badge) {
+      badge.textContent = "✨ 到着・完了！";
+      badge.className = "text-[10px] font-bold px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800";
     }
   } else if (state === "error") {
     if (avatar) avatar.classList.add("char-idle");
@@ -639,7 +667,7 @@ if ($("saveSettingsBtn")) {
     const msg = charChanged
       ? profile.switchMsg
       : "設定を更新したよ♪ いつでも話しかけてね！";
-    setCharacterState("idle", msg);
+    setCharacterState(charChanged ? "happy" : "idle", msg);
     sayShortPhrase(msg, false);
   };
 }
@@ -1266,7 +1294,7 @@ function presentStep(stepIndex, shouldSpeakNow) {
       `;
     }
     speechScript = goalSpeech;
-    setCharacterState("idle", "到着おめでとう♪");
+    setCharacterState("happy", "到着おめでとう♪ グッジョブ！");
     if (shouldSpeakNow) sayShortPhrase(speechScript, false);
     return true;
   }
