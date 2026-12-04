@@ -16,9 +16,82 @@ let currentMode = "voice";
 let idleExprTimer = null;
 let talkExprTimer = null;
 let cachedCuteVoice = null;
-let activeSpriteUrl = "./DEMO-stand_2.png";
-const spriteCols = 8;
-const spriteRows = 4;
+
+const CHARACTER_PROFILES = {
+  robo: {
+    id: "robo",
+    name: "ナビロボ",
+    sources: [
+      "./DEMO-stand_2.png",
+      "./DEMO-stand_2.jpg",
+      "./DEMO-stand_2.jpeg",
+      "./Chara-Stand.png",
+      "./Chara-Stand.jpg",
+      "./DEMO-stand.png",
+      "./DEMO-stand.jpg",
+    ],
+    cols: 8,
+    rows: 4,
+    bgSize: "800% 540%",
+    rowYPcts: [3.5, 34.5, 65.5, 96.5],
+    frames: {
+      idle: [
+        [0, 0], [1, 0], [2, 0], [3, 0],
+        [4, 0], [5, 0], [6, 0], [7, 0],
+      ],
+      listening: [
+        [0, 1], [1, 1], [2, 1], [3, 1],
+        [4, 1], [5, 1], [6, 1], [7, 1],
+      ],
+      speaking: [
+        [0, 2], [1, 2], [2, 2], [3, 2],
+        [4, 2], [5, 2], [6, 2], [7, 2],
+      ],
+      thinking: [
+        [0, 3], [1, 3], [2, 3], [3, 3],
+      ],
+      error: [7, 3],
+    },
+    pitch: 1.15,
+    rate: 1.02,
+    greeting: "ピピッ♪ ぼくナビロボ！おしゃべりも経路・料金案内も任せてね！",
+    switchMsg: "ナビロボに交代したよ！いつでも話しかけてね♪",
+  },
+  koi: {
+    id: "koi",
+    name: "コイロボ",
+    sources: ["./koi.jpg", "./koi.png"],
+    cols: 4,
+    rows: 2,
+    bgSize: "400% 200%",
+    rowYPcts: [0, 100],
+    frames: {
+      idle: [
+        [0, 0], [1, 0], [2, 0], [0, 1], [1, 1], [2, 1],
+      ],
+      listening: [
+        [2, 0], [3, 0], [2, 0], [1, 0],
+      ],
+      speaking: [
+        [0, 0], [3, 0], [2, 1], [3, 1],
+      ],
+      thinking: [
+        [1, 0], [1, 1], [0, 1],
+      ],
+      error: [3, 0],
+    },
+    pitch: 1.28,
+    rate: 1.04,
+    greeting: "ぷくぷく♪ ぼくコイロボ！行き先や料金をスイスイ案内するよ！",
+    switchMsg: "コイロボに交代したよ！スイスイ案内するから任せてね♪",
+  },
+};
+
+let currentCharId = localStorage.getItem("navirobo_char_id") || "robo";
+if (!CHARACTER_PROFILES[currentCharId]) currentCharId = "robo";
+
+const resolvedSpriteCache = {};
+let activeSpriteUrl = CHARACTER_PROFILES[currentCharId].sources[0];
 
 let stepNavActive = false;
 let currentStepIndex = 0;
@@ -40,6 +113,10 @@ const MODE_BADGE = {
   walk:
     '<span class="px-2 py-0.5 text-xs font-bold rounded bg-slate-100 text-slate-700 border border-slate-200">🚶 徒歩</span>',
 };
+
+function getCharProfile() {
+  return CHARACTER_PROFILES[currentCharId] || CHARACTER_PROFILES.robo;
+}
 
 function pickRobotJapaneseVoice() {
   if (!("speechSynthesis" in window)) return null;
@@ -83,6 +160,7 @@ function buildConciseSpeechChunks(rawText) {
     .replace(/\([^)]*\)/g, "")
     .replace(/[♪♡★☆・]+/g, " ")
     .replace(/ピピッ/g, "")
+    .replace(/ぷくぷく/g, "")
     .replace(/([0-9０-９]+)分/g, "$1ふん")
     .replace(/([0-9０-９]+)円/g, "$1えん")
     .replace(/[〜～]+/g, "から")
@@ -138,6 +216,7 @@ function sayShortPhrase(phrase, continueListeningAfter = false) {
   lastSpokenPhrase = joinedKey;
 
   const robotVoice = pickRobotJapaneseVoice();
+  const profile = getCharProfile();
   let index = 0;
 
   const speakNextChunk = () => {
@@ -156,8 +235,8 @@ function sayShortPhrase(phrase, continueListeningAfter = false) {
     const utterance = new SpeechSynthesisUtterance(chunks[index]);
     if (robotVoice) utterance.voice = robotVoice;
     utterance.lang = "ja-JP";
-    utterance.rate = 1.02;
-    utterance.pitch = 1.15;
+    utterance.rate = profile.rate;
+    utterance.pitch = profile.pitch;
     utterance.volume = 1.0;
 
     utterance.onstart = () => {
@@ -261,35 +340,39 @@ function createTransparentSpriteDataUrl(img) {
 }
 
 function applySpriteUrlToAll(src) {
+  const profile = getCharProfile();
   activeSpriteUrl = src;
   document
     .querySelectorAll(".stand-sprite, .stand-loading, .stand-sm, .stand-mini")
     .forEach((el) => {
       el.style.backgroundImage = `url("${src}")`;
-      el.style.backgroundSize = "800% 540%";
+      el.style.backgroundSize = profile.bgSize;
       el.style.backgroundRepeat = "no-repeat";
     });
 }
 
-function resolveCharSpriteImage() {
-  const candidatesSrc = [
-    "./DEMO-stand_2.png",
-    "./DEMO-stand_2.jpg",
-    "./DEMO-stand_2.jpeg",
-    "./Chara-Stand.png",
-    "./Chara-Stand.jpg",
-    "./DEMO-stand.png",
-    "./DEMO-stand.jpg",
-  ];
+function resolveCharSpriteImage(charId = currentCharId, onLoaded) {
+  const profile = CHARACTER_PROFILES[charId] || CHARACTER_PROFILES.robo;
+  if (resolvedSpriteCache[profile.id]) {
+    applySpriteUrlToAll(resolvedSpriteCache[profile.id]);
+    setCharacterState("idle");
+    if (onLoaded) onLoaded();
+    return;
+  }
 
+  const candidatesSrc = profile.sources;
   const tryNext = (index) => {
     if (index >= candidatesSrc.length) return;
     const src = candidatesSrc[index];
     const probe = new Image();
     probe.onload = () => {
       const transparentUrl = createTransparentSpriteDataUrl(probe) || src;
-      applySpriteUrlToAll(transparentUrl);
-      setCharacterState("idle");
+      resolvedSpriteCache[profile.id] = transparentUrl;
+      if (currentCharId === profile.id) {
+        applySpriteUrlToAll(transparentUrl);
+        setCharacterState("idle");
+        if (onLoaded) onLoaded();
+      }
     };
     probe.onerror = () => tryNext(index + 1);
     probe.src = src;
@@ -298,16 +381,31 @@ function resolveCharSpriteImage() {
   tryNext(0);
 }
 
+window.switchCharacter = (charId, announce = true) => {
+  if (!CHARACTER_PROFILES[charId]) return;
+  currentCharId = charId;
+  localStorage.setItem("navirobo_char_id", charId);
+  const profile = getCharProfile();
+  updateSettingsSummary();
+
+  resolveCharSpriteImage(charId, () => {
+    if (announce) {
+      setCharacterState("idle", profile.switchMsg);
+      sayShortPhrase(profile.switchMsg, false);
+    }
+  });
+};
+
 function setStandFrame(el, col, row) {
   if (!el) return;
-  const safeCol = Math.max(0, Math.min(spriteCols - 1, col));
-  const safeRow = Math.max(0, Math.min(spriteRows - 1, row));
-  const xPct = (safeCol / (spriteCols - 1)) * 100;
-  const rowYPcts = [3.5, 34.5, 65.5, 96.5];
-  const yPct = rowYPcts[safeRow] ?? 0;
+  const profile = getCharProfile();
+  const safeCol = Math.max(0, Math.min(profile.cols - 1, col));
+  const safeRow = Math.max(0, Math.min(profile.rows - 1, row));
+  const xPct = profile.cols > 1 ? (safeCol / (profile.cols - 1)) * 100 : 0;
+  const yPct = profile.rowYPcts[safeRow] ?? 0;
 
   el.style.backgroundImage = `url("${activeSpriteUrl}")`;
-  el.style.backgroundSize = "800% 540%";
+  el.style.backgroundSize = profile.bgSize;
   el.style.backgroundPosition = `${xPct}% ${yPct}%`;
 }
 
@@ -322,10 +420,7 @@ function startIdleAnimation() {
   stopExprLoops();
   const standSprite = $("standSprite");
   const replySprite = $("replyStandSprite");
-  const frames = [
-    [0, 0], [1, 0], [2, 0], [3, 0],
-    [4, 0], [5, 0], [6, 0], [7, 0],
-  ];
+  const frames = getCharProfile().frames.idle;
   let idx = 0;
 
   const applyCurrent = () => {
@@ -350,14 +445,14 @@ function switchScreen(mode) {
 
   if ($("tabVoiceBtn")) {
     $("tabVoiceBtn").className = isVoice
-      ? "py-2 rounded-xl text-xs sm:text-sm font-extrabold bg-white text-indigo-700 shadow-xs transition"
-      : "py-2 rounded-xl text-xs sm:text-sm font-bold text-slate-600 hover:text-slate-900 transition";
+      ? "px-3 py-1.5 rounded-xl text-xs font-extrabold bg-white text-indigo-700 shadow-xs transition"
+      : "px-3 py-1.5 rounded-xl text-xs font-bold text-slate-600 hover:text-slate-900 transition";
   }
 
   if ($("tabInputBtn")) {
     $("tabInputBtn").className = !isVoice
-      ? "py-2 rounded-xl text-xs sm:text-sm font-extrabold bg-white text-sky-700 shadow-xs transition"
-      : "py-2 rounded-xl text-xs sm:text-sm font-bold text-slate-600 hover:text-slate-900 transition";
+      ? "px-3 py-1.5 rounded-xl text-xs font-extrabold bg-white text-sky-700 shadow-xs transition"
+      : "px-3 py-1.5 rounded-xl text-xs font-bold text-slate-600 hover:text-slate-900 transition";
   }
 
   if (!isVoice && isListening && recognition) {
@@ -375,6 +470,7 @@ function setCharacterState(state, bubbleText) {
   const replyAvatar = $("replyAvatarWrap");
   const replySprite = $("replyStandSprite");
   const badge = $("charStateBadge");
+  const profile = getCharProfile();
 
   stopExprLoops();
   if (avatar) avatar.classList.remove("char-idle", "char-listening", "char-speaking");
@@ -382,10 +478,7 @@ function setCharacterState(state, bubbleText) {
 
   if (state === "listening") {
     if (avatar) avatar.classList.add("char-listening");
-    const listenFrames = [
-      [0, 1], [1, 1], [2, 1], [3, 1],
-      [4, 1], [5, 1], [6, 1], [7, 1],
-    ];
+    const listenFrames = profile.frames.listening;
     let idx = 0;
     const applyListen = () => {
       const [col, row] = listenFrames[idx % listenFrames.length];
@@ -403,10 +496,7 @@ function setCharacterState(state, bubbleText) {
   } else if (state === "speaking") {
     if (avatar) avatar.classList.add("char-speaking");
     if (replyAvatar) replyAvatar.classList.add("char-speaking");
-    const talkFrames = [
-      [0, 2], [1, 2], [2, 2], [3, 2],
-      [4, 2], [5, 2], [6, 2], [7, 2],
-    ];
+    const talkFrames = profile.frames.speaking;
     let idx = 0;
     const applyTalk = () => {
       const [col, row] = talkFrames[idx % talkFrames.length];
@@ -424,9 +514,7 @@ function setCharacterState(state, bubbleText) {
     }
   } else if (state === "thinking") {
     if (avatar) avatar.classList.add("char-idle");
-    const thinkFrames = [
-      [0, 3], [1, 3], [2, 3], [3, 3],
-    ];
+    const thinkFrames = profile.frames.thinking;
     let idx = 0;
     const applyThink = () => {
       const [col, row] = thinkFrames[idx % thinkFrames.length];
@@ -443,7 +531,8 @@ function setCharacterState(state, bubbleText) {
     }
   } else if (state === "error") {
     if (avatar) avatar.classList.add("char-idle");
-    setStandFrame(standSprite, 7, 3);
+    const [errCol, errRow] = profile.frames.error;
+    setStandFrame(standSprite, errCol, errRow);
     if (badge) {
       badge.textContent = "⚠️ エラー";
       badge.className = "text-[10px] font-bold px-2.5 py-1 rounded-full bg-rose-100 text-rose-700";
@@ -466,9 +555,10 @@ function setCharacterState(state, bubbleText) {
 }
 
 function updateSettingsSummary() {
+  const charLabel = currentCharId === "koi" ? "🐟 コイロボ" : "🤖 ナビロボ";
   const flightLabel = searchSettings.includeFlight ? "✈️ 使う" : "🚫 使わない";
   const prefLabel = searchSettings.preference === "shortest" ? "⚡ 一番早い" : "💴 一番安い";
-  const text = `${flightLabel} ／ ${prefLabel}`;
+  const text = `${charLabel} ／ ${flightLabel} ／ ${prefLabel}`;
   if ($("settingsSummaryVoice")) $("settingsSummaryVoice").textContent = text;
   if ($("settingsSummaryInput")) $("settingsSummaryInput").textContent = text;
 }
@@ -489,8 +579,12 @@ function openSettingsModal() {
   const prefEl = document.querySelector(
     `input[name="modalPreference"][value="${searchSettings.preference}"]`
   );
+  const charEl = document.querySelector(
+    `input[name="modalCharacter"][value="${currentCharId}"]`
+  );
   if (flightEl) flightEl.checked = true;
   if (prefEl) prefEl.checked = true;
+  if (charEl) charEl.checked = true;
   if ($("modalHandsFree")) $("modalHandsFree").checked = handsFreeEnabled;
   if ($("settingsModal")) $("settingsModal").classList.remove("hidden");
 }
@@ -507,19 +601,30 @@ if ($("saveSettingsBtn")) {
   $("saveSettingsBtn").onclick = () => {
     const flightChecked = document.querySelector('input[name="modalFlightOption"]:checked');
     const prefChecked = document.querySelector('input[name="modalPreference"]:checked');
+    const charChecked = document.querySelector('input[name="modalCharacter"]:checked');
     if (flightChecked) searchSettings.includeFlight = flightChecked.value === "yes";
     if (prefChecked) searchSettings.preference = prefChecked.value;
     if ($("modalHandsFree")) syncHandsFree($("modalHandsFree").checked);
+
+    const charChanged = charChecked && charChecked.value !== currentCharId;
+    if (charChanged) {
+      window.switchCharacter(charChecked.value, false);
+    }
+
     updateSettingsSummary();
     closeSettingsModal();
-    setCharacterState("idle", "設定を更新したロボ♪ いつでも話しかけてね！");
-    sayShortPhrase("設定を更新しました。いつでも話しかけてください。", false);
+    const profile = getCharProfile();
+    const msg = charChanged
+      ? profile.switchMsg
+      : "設定を更新したよ♪ いつでも話しかけてね！";
+    setCharacterState("idle", msg);
+    sayShortPhrase(msg, false);
   };
 }
 
-resolveCharSpriteImage();
+resolveCharSpriteImage(currentCharId);
 updateSettingsSummary();
-setCharacterState("idle", "ピピッ♪ ぼくナビロボ！おしゃべりも経路案内も任せてね！");
+setCharacterState("idle", getCharProfile().greeting);
 
 function stopSpeech() {
   clearTimeout(speechQueueTimer);
@@ -906,13 +1011,22 @@ function getActiveRoute() {
 }
 
 async function handleCasualConversation(spokenText) {
+  if (/(コイ|鯉|さかな|魚)(?:に変えて|にして|ロボ)/.test(spokenText)) {
+    window.switchCharacter("koi", true);
+    return;
+  }
+  if (/(ナビロボ|ロボット)(?:に変えて|にして)/.test(spokenText)) {
+    window.switchCharacter("robo", true);
+    return;
+  }
+
   const currentOriginBefore = $("origin") ? $("origin").value.trim() : "";
   setCharacterState(
     "thinking",
     `「${spokenText}」だね♪ 駅や料金の目安を調べているよ！`
   );
   if ($("voiceStatus")) {
-    $("voiceStatus").textContent = "ナビロボが一番近い駅と料金目安を確認中...";
+    $("voiceStatus").textContent = `${getCharProfile().name}が一番近い駅と料金目安を確認中...`;
   }
 
   const isNearbyQuery = isNearbyOrInfoQuestion(spokenText);
@@ -974,7 +1088,7 @@ async function handleCasualConversation(spokenText) {
       }),
     });
     const data = await res.json();
-    const reply = (data.reply || "お話しできて嬉しいロボ！").trim();
+    const reply = (data.reply || "お話しできて嬉しいよ！").trim();
 
     const st = nearbyData?.stations?.[0];
     const spokenSummary = activeRoute
@@ -1088,7 +1202,7 @@ function parseVoice(text) {
         .replace(/(?:に行くのを|にいくのを|を手伝って|案内して|に変えて|に変更).*/, "")
         .trim();
       if (
-        !/^(バス|電車|でんしゃ|新幹線|しんかんせん|地下鉄|徒歩|あるき|飛行機|近く|ちかく|最寄り|一番近い)$/.test(
+        !/^(バス|電車|でんしゃ|新幹線|しんかんせん|地下鉄|徒歩|あるき|飛行機|近く|ちかく|最寄り|一番近い|コイ|鯉|ナビロボ)$/.test(
           candidateTo
         )
       ) {
@@ -1114,7 +1228,7 @@ function presentStep(stepIndex, shouldSpeakNow) {
       typeof route.fareYen === "number"
         ? `（料金目安 約¥${route.fareYen.toLocaleString()}）`
         : "";
-    const goalDisplay = `おつかれさま！${destName}に到着だロボ♪ ${fareText}`;
+    const goalDisplay = `おつかれさま！${destName}に到着だよ♪ ${fareText}`;
     const goalSpeech = `おつかれさま。${destName}に到着です。料金目安は約${Number(
       route.fareYen || 0
     ).toLocaleString()}円です。`;
@@ -1130,7 +1244,7 @@ function presentStep(stepIndex, shouldSpeakNow) {
       `;
     }
     speechScript = goalSpeech;
-    setCharacterState("idle", "到着おめでとうロボ♪");
+    setCharacterState("idle", "到着おめでとう♪");
     if (shouldSpeakNow) sayShortPhrase(speechScript, false);
     return true;
   }
@@ -1199,7 +1313,7 @@ function setListening(active) {
   if (active) {
     const promptBubble = stepNavActive
       ? "着いたら「着いたよ」、変更なら「〇〇に変えて」って言ってね♪"
-      : "ピロロ♪ なんでも話しかけてね！";
+      : "なんでも話しかけてね♪";
     setCharacterState("listening", promptBubble);
     if ($("voiceBox")) $("voiceBox").classList.remove("hidden");
     if ($("voiceStatus")) $("voiceStatus").textContent = "🎙️ 話しかけてください...";
@@ -1217,7 +1331,7 @@ function startVoice() {
     if ($("voiceText")) $("voiceText").textContent = "Chrome や Safari をご利用ください。";
     setCharacterState(
       "error",
-      "ごめんねロボ、このブラウザでは音声認識が使えないみたい。"
+      "ごめんね、このブラウザでは音声認識が使えないみたい。"
     );
     return;
   }
@@ -1247,7 +1361,7 @@ function startVoice() {
     if ($("voiceStatus")) {
       $("voiceStatus").textContent = "聞き取れませんでした。もう一度話しかけてください。";
     }
-    setCharacterState("error", "うまく聞き取れなかったロボ。もう一度話しかけてね。");
+    setCharacterState("error", "うまく聞き取れなかったよ。もう一度話しかけてね。");
   };
   recognition.onend = async () => {
     setListening(false);
@@ -1274,13 +1388,15 @@ function startVoice() {
       return;
     }
 
-    if ($("voiceStatus")) $("voiceStatus").textContent = "ナビロボが一番近い駅と料金を調べて案内中...";
+    if ($("voiceStatus")) {
+      $("voiceStatus").textContent = `${getCharProfile().name}が一番近い駅と料金を調べて案内中...`;
+    }
     const helpMode = isStepHelpRequest(spoken);
 
     if (changingMidway) {
-      setCharacterState("thinking", "了解ロボ♪ 条件を変えて調べ直すね！");
+      setCharacterState("thinking", "了解♪ 条件を変えて調べ直すね！");
     } else {
-      setCharacterState("thinking", `「${spoken}」だね。駅と料金を調べるロボ♪`);
+      setCharacterState("thinking", `「${spoken}」だね。駅と料金を調べるよ♪`);
     }
 
     if (p.to && $("destination")) $("destination").value = p.to;
