@@ -32,8 +32,6 @@ const CHARACTER_PROFILES = {
     ],
     cols: 8,
     rows: 4,
-    bgSize: "800% 540%",
-    rowYPcts: [3.5, 34.5, 65.5, 96.5],
     frames: {
       idle: [
         [0, 0], [1, 0], [2, 0], [3, 0],
@@ -63,8 +61,6 @@ const CHARACTER_PROFILES = {
     sources: ["./koi.jpg", "./koi.png"],
     cols: 4,
     rows: 2,
-    bgSize: "400% 200%",
-    rowYPcts: [0, 100],
     frames: {
       idle: [
         [0, 0], [1, 0], [2, 0], [0, 1], [1, 1], [2, 1],
@@ -90,8 +86,9 @@ const CHARACTER_PROFILES = {
 let currentCharId = localStorage.getItem("navirobo_char_id") || "robo";
 if (!CHARACTER_PROFILES[currentCharId]) currentCharId = "robo";
 
-const resolvedSpriteCache = {};
-let activeSpriteUrl = CHARACTER_PROFILES[currentCharId].sources[0];
+// キャラクターごとの透過済みオフスクリーンCanvasをキャッシュ
+const resolvedSpriteCanvasCache = {};
+let activeSpriteCanvas = null;
 
 let stepNavActive = false;
 let currentStepIndex = 0;
@@ -263,16 +260,16 @@ function sayShortPhrase(phrase, continueListeningAfter = false) {
   speakNextChunk();
 }
 
-function createTransparentSpriteDataUrl(img) {
-  try {
-    const w = img.naturalWidth;
-    const h = img.naturalHeight;
-    const canvas = document.createElement("canvas");
-    canvas.width = w;
-    canvas.height = h;
-    const ctx = canvas.getContext("2d", { willReadFrequently: true });
-    ctx.drawImage(img, 0, 0);
+function createTransparentSpriteCanvas(img) {
+  const w = img.naturalWidth;
+  const h = img.naturalHeight;
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  ctx.drawImage(img, 0, 0);
 
+  try {
     const imageData = ctx.getImageData(0, 0, w, h);
     const data = imageData.data;
     const visited = new Uint8Array(w * h);
@@ -333,28 +330,61 @@ function createTransparentSpriteDataUrl(img) {
     }
 
     ctx.putImageData(imageData, 0, 0);
-    return canvas.toDataURL("image/png");
   } catch {
-    return null;
+    // 透過処理に失敗した場合も元画像Canvasをそのまま使用
   }
+  return canvas;
 }
 
-function applySpriteUrlToAll(src) {
+function drawFrameToContainer(containerEl, col, row) {
+  if (!containerEl || !activeSpriteCanvas) return;
   const profile = getCharProfile();
-  activeSpriteUrl = src;
-  document
-    .querySelectorAll(".stand-sprite, .stand-loading, .stand-sm, .stand-mini")
-    .forEach((el) => {
-      el.style.backgroundImage = `url("${src}")`;
-      el.style.backgroundSize = profile.bgSize;
-      el.style.backgroundRepeat = "no-repeat";
-    });
+  const safeCol = Math.max(0, Math.min(profile.cols - 1, col));
+  const safeRow = Math.max(0, Math.min(profile.rows - 1, row));
+
+  const cellW = Math.floor(activeSpriteCanvas.width / profile.cols);
+  const cellH = Math.floor(activeSpriteCanvas.height / profile.rows);
+  if (cellW <= 0 || cellH <= 0) return;
+
+  let frameCanvas = containerEl.querySelector("canvas.sprite-frame-canvas");
+  if (!frameCanvas) {
+    frameCanvas = document.createElement("canvas");
+    frameCanvas.className = "sprite-frame-canvas";
+    containerEl.innerHTML = "";
+    containerEl.appendChild(frameCanvas);
+  }
+
+  if (frameCanvas.width !== cellW || frameCanvas.height !== cellH) {
+    frameCanvas.width = cellW;
+    frameCanvas.height = cellH;
+  }
+
+  const ctx = frameCanvas.getContext("2d");
+  ctx.clearRect(0, 0, cellW, cellH);
+  ctx.drawImage(
+    activeSpriteCanvas,
+    safeCol * cellW,
+    safeRow * cellH,
+    cellW,
+    cellH,
+    0,
+    0,
+    cellW,
+    cellH
+  );
+}
+
+function renderAllStaticPreviews() {
+  document.querySelectorAll(".stand-loading, .stand-mini").forEach((el) => {
+    drawFrameToContainer(el, 0, 0);
+  });
 }
 
 function resolveCharSpriteImage(charId = currentCharId, onLoaded) {
   const profile = CHARACTER_PROFILES[charId] || CHARACTER_PROFILES.robo;
-  if (resolvedSpriteCache[profile.id]) {
-    applySpriteUrlToAll(resolvedSpriteCache[profile.id]);
+  if (resolvedSpriteCanvasCache[profile.id]) {
+    activeSpriteCanvas = resolvedSpriteCanvasCache[profile.id];
+    renderAllStaticPreviews();
     setCharacterState("idle");
     if (onLoaded) onLoaded();
     return;
@@ -366,10 +396,11 @@ function resolveCharSpriteImage(charId = currentCharId, onLoaded) {
     const src = candidatesSrc[index];
     const probe = new Image();
     probe.onload = () => {
-      const transparentUrl = createTransparentSpriteDataUrl(probe) || src;
-      resolvedSpriteCache[profile.id] = transparentUrl;
+      const spriteCanvas = createTransparentSpriteCanvas(probe);
+      resolvedSpriteCanvasCache[profile.id] = spriteCanvas;
       if (currentCharId === profile.id) {
-        applySpriteUrlToAll(transparentUrl);
+        activeSpriteCanvas = spriteCanvas;
+        renderAllStaticPreviews();
         setCharacterState("idle");
         if (onLoaded) onLoaded();
       }
@@ -397,16 +428,7 @@ window.switchCharacter = (charId, announce = true) => {
 };
 
 function setStandFrame(el, col, row) {
-  if (!el) return;
-  const profile = getCharProfile();
-  const safeCol = Math.max(0, Math.min(profile.cols - 1, col));
-  const safeRow = Math.max(0, Math.min(profile.rows - 1, row));
-  const xPct = profile.cols > 1 ? (safeCol / (profile.cols - 1)) * 100 : 0;
-  const yPct = profile.rowYPcts[safeRow] ?? 0;
-
-  el.style.backgroundImage = `url("${activeSpriteUrl}")`;
-  el.style.backgroundSize = profile.bgSize;
-  el.style.backgroundPosition = `${xPct}% ${yPct}%`;
+  drawFrameToContainer(el, col, row);
 }
 
 function stopExprLoops() {
