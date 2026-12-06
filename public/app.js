@@ -32,6 +32,7 @@ const CHARACTER_PROFILES = {
     ],
     cols: 8,
     rows: 4,
+    insetRatio: 0,
     frames: {
       idle: [
         [0, 0], [1, 0], [2, 0], [3, 0],
@@ -51,7 +52,9 @@ const CHARACTER_PROFILES = {
       happy: [
         [4, 2], [5, 2], [6, 2], [7, 2],
       ],
-      error: [7, 3],
+      error: [
+        [7, 3],
+      ],
     },
     pitch: 1.15,
     rate: 1.02,
@@ -61,31 +64,34 @@ const CHARACTER_PROFILES = {
   koi: {
     id: "koi",
     name: "コイロボ",
-    sources: ["./koi_3.jpg", "./koi_3.png", "./koi_2.jpg", "./koi.jpg", "./koi.png"],
+    sources: ["./koiai.png", "./koi_3.jpg", "./koi_2.jpg", "./koi.png", "./koi.jpg"],
     cols: 4,
-    rows: 2,
+    rows: 5,
+    insetRatio: 0.025,
     frames: {
       idle: [
-        [0, 0], [1, 1], [0, 0], [3, 0],
-      ],
-      listening: [
-        [1, 0], [0, 1], [1, 0], [3, 0],
-      ],
-      speaking: [
-        [0, 1], [3, 0], [0, 0], [3, 1],
+        [0, 0], [1, 0], [2, 0], [3, 0],
       ],
       thinking: [
-        [2, 0], [1, 1], [2, 0],
+        [0, 1], [1, 1], [2, 1], [3, 1],
+      ],
+      speaking: [
+        [0, 2], [1, 2], [2, 2], [3, 2],
+      ],
+      listening: [
+        [0, 3], [1, 3], [2, 3],
       ],
       happy: [
-        [3, 1], [3, 0], [0, 0], [3, 1],
+        [1, 3], [2, 3], [3, 3], [2, 3],
       ],
-      error: [2, 1],
+      error: [
+        [1, 4], [2, 4], [3, 4],
+      ],
     },
-    pitch: 1.28,
-    rate: 1.04,
-    greeting: "ぷくぷく♪ ぼくコイロボ！行き先や料金をスイスイ案内するよ！",
-    switchMsg: "コイロボに交代したよ！スイスイ案内するから任せてね♪",
+    pitch: 0.92,
+    rate: 1.0,
+    greeting: "お主、どこへ向かうのじゃ？道案内も料金もわしに任せるがよい！",
+    switchMsg: "わしに交代じゃ！行き先でも何でも話しかけるがよい！",
   },
 };
 
@@ -282,7 +288,8 @@ function createTransparentSpriteCanvas(img) {
 
     const isBlackBg = (idx) => {
       const p = idx * 4;
-      return data[p] < 38 && data[p + 1] < 38 && data[p + 2] < 42;
+      if (data[p + 3] < 20) return true;
+      return data[p] < 42 && data[p + 1] < 42 && data[p + 2] < 46;
     };
 
     const pushIfBg = (x, y) => {
@@ -293,6 +300,7 @@ function createTransparentSpriteCanvas(img) {
       if (isBlackBg(idx)) stack.push(idx);
     };
 
+    // 外周および仕切り線付近から黒背景を透過
     for (let x = 0; x < w; x++) {
       pushIfBg(x, 0);
       pushIfBg(x, h - 1);
@@ -300,6 +308,24 @@ function createTransparentSpriteCanvas(img) {
     for (let y = 0; y < h; y++) {
       pushIfBg(0, y);
       pushIfBg(w - 1, y);
+    }
+
+    // グリッド境界線（4x5など）からもフラッドフィル開始してセル間の黒背景を確実に除去
+    const cols = 4;
+    const rows = 5;
+    for (let c = 1; c < cols; c++) {
+      const gx = Math.floor((w * c) / cols);
+      for (let y = 0; y < h; y++) {
+        pushIfBg(gx - 2, y);
+        pushIfBg(gx + 2, y);
+      }
+    }
+    for (let r = 1; r < rows; r++) {
+      const gy = Math.floor((h * r) / rows);
+      for (let x = 0; x < w; x++) {
+        pushIfBg(x, gy - 2);
+        pushIfBg(x, gy + 2);
+      }
     }
 
     while (stack.length > 0) {
@@ -351,6 +377,14 @@ function drawFrameToContainer(containerEl, col, row) {
   const cellH = Math.floor(activeSpriteCanvas.height / profile.rows);
   if (cellW <= 0 || cellH <= 0) return;
 
+  const insetRatio = profile.insetRatio || 0;
+  const padX = Math.floor(cellW * insetRatio);
+  const padY = Math.floor(cellH * insetRatio);
+  const srcX = safeCol * cellW + padX;
+  const srcY = safeRow * cellH + padY;
+  const srcW = Math.max(1, cellW - padX * 2);
+  const srcH = Math.max(1, cellH - padY * 2);
+
   let frameCanvas = containerEl.querySelector("canvas.sprite-frame-canvas");
   if (!frameCanvas) {
     frameCanvas = document.createElement("canvas");
@@ -359,23 +393,23 @@ function drawFrameToContainer(containerEl, col, row) {
     containerEl.appendChild(frameCanvas);
   }
 
-  if (frameCanvas.width !== cellW || frameCanvas.height !== cellH) {
-    frameCanvas.width = cellW;
-    frameCanvas.height = cellH;
+  if (frameCanvas.width !== srcW || frameCanvas.height !== srcH) {
+    frameCanvas.width = srcW;
+    frameCanvas.height = srcH;
   }
 
   const ctx = frameCanvas.getContext("2d");
-  ctx.clearRect(0, 0, cellW, cellH);
+  ctx.clearRect(0, 0, srcW, srcH);
   ctx.drawImage(
     activeSpriteCanvas,
-    safeCol * cellW,
-    safeRow * cellH,
-    cellW,
-    cellH,
+    srcX,
+    srcY,
+    srcW,
+    srcH,
     0,
     0,
-    cellW,
-    cellH
+    srcW,
+    srcH
   );
 }
 
@@ -460,7 +494,7 @@ function startIdleAnimation() {
   idleExprTimer = setInterval(() => {
     idx += 1;
     applyCurrent();
-  }, 460);
+  }, 360);
 }
 
 function switchScreen(mode) {
@@ -538,7 +572,7 @@ function setCharacterState(state, bubbleText) {
     talkExprTimer = setInterval(() => {
       idx += 1;
       applyTalk();
-    }, 240);
+    }, 220);
     if (badge) {
       badge.textContent = "💬 お話し中";
       badge.className = "text-[10px] font-bold px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-700";
@@ -555,7 +589,7 @@ function setCharacterState(state, bubbleText) {
     talkExprTimer = setInterval(() => {
       idx += 1;
       applyThink();
-    }, 300);
+    }, 320);
     if (badge) {
       badge.textContent = "🔍 考え中";
       badge.className = "text-[10px] font-bold px-2.5 py-1 rounded-full bg-amber-100 text-amber-800";
@@ -581,8 +615,21 @@ function setCharacterState(state, bubbleText) {
     }
   } else if (state === "error") {
     if (avatar) avatar.classList.add("char-idle");
-    const [errCol, errRow] = profile.frames.error;
-    setStandFrame(standSprite, errCol, errRow);
+    const errorFrames = Array.isArray(profile.frames.error[0])
+      ? profile.frames.error
+      : [profile.frames.error];
+    let idx = 0;
+    const applyError = () => {
+      const [errCol, errRow] = errorFrames[idx % errorFrames.length];
+      setStandFrame(standSprite, errCol, errRow);
+    };
+    applyError();
+    if (errorFrames.length > 1) {
+      talkExprTimer = setInterval(() => {
+        idx += 1;
+        applyError();
+      }, 340);
+    }
     if (badge) {
       badge.textContent = "⚠️ エラー";
       badge.className = "text-[10px] font-bold px-2.5 py-1 rounded-full bg-rose-100 text-rose-700";
@@ -1073,7 +1120,7 @@ async function handleCasualConversation(spokenText) {
   const currentOriginBefore = $("origin") ? $("origin").value.trim() : "";
   setCharacterState(
     "thinking",
-    `「${spokenText}」だね♪ 駅や料金の目安を調べているよ！`
+    `「${spokenText}」じゃな。駅や料金の目安を調べておるぞ！`
   );
   if ($("voiceStatus")) {
     $("voiceStatus").textContent = `${getCharProfile().name}が一番近い駅と料金目安を確認中...`;
@@ -1138,7 +1185,7 @@ async function handleCasualConversation(spokenText) {
       }),
     });
     const data = await res.json();
-    const reply = (data.reply || "お話しできて嬉しいよ！").trim();
+    const reply = (data.reply || "話しかけてくれて嬉しいぞ！").trim();
 
     const st = nearbyData?.stations?.[0];
     const spokenSummary = activeRoute
@@ -1167,9 +1214,9 @@ async function handleCasualConversation(spokenText) {
       sayShortPhrase(speechScript, handsFreeEnabled);
     }
   } catch {
-    const fallback = "うまく繋がらなかったよ。もう一回話しかけてね！";
+    const fallback = "うまく繋がらなかったようじゃ。もう一回話しかけるがよい！";
     speechScript = fallback;
-    setCharacterState("idle", fallback);
+    setCharacterState("error", fallback);
     if (currentMode === "voice") {
       sayShortPhrase(fallback, handsFreeEnabled);
     }
@@ -1278,7 +1325,7 @@ function presentStep(stepIndex, shouldSpeakNow) {
       typeof route.fareYen === "number"
         ? `（料金目安 約¥${route.fareYen.toLocaleString()}）`
         : "";
-    const goalDisplay = `おつかれさま！${destName}に到着だよ♪ ${fareText}`;
+    const goalDisplay = `おつかれさま！${destName}に到着じゃ♪ ${fareText}`;
     const goalSpeech = `おつかれさま。${destName}に到着です。料金目安は約${Number(
       route.fareYen || 0
     ).toLocaleString()}円です。`;
@@ -1287,14 +1334,14 @@ function presentStep(stepIndex, shouldSpeakNow) {
     if ($("aiReplyHighlights")) {
       $("aiReplyHighlights").innerHTML = `
         <div class="bg-emerald-50 border border-emerald-200 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm font-bold text-emerald-900">
-          🎉 全ステップ完了！目的地に着いたよっ♪ 料金目安: 約¥${Number(
+          🎉 全ステップ完了！目的地に着いたぞっ♪ 料金目安: 約¥${Number(
             route.fareYen || 0
           ).toLocaleString()}
         </div>
       `;
     }
     speechScript = goalSpeech;
-    setCharacterState("happy", "到着おめでとう♪ グッジョブ！");
+    setCharacterState("happy", "到着おめでとうじゃ♪ 見事じゃぞ！");
     if (shouldSpeakNow) sayShortPhrase(speechScript, false);
     return true;
   }
@@ -1308,8 +1355,8 @@ function presentStep(stepIndex, shouldSpeakNow) {
   const fareFormatted = `約¥${Number(route.fareYen || 0).toLocaleString()}`;
 
   const displayLead = isFirst
-    ? `ステップ1（全${total}回・料金目安 ${fareFormatted}）：まずは一番近い${leg.alightAt}へ徒歩（約${leg.durationMinutes}分）で向かおう！`
-    : `ステップ${stepIndex + 1}（全${total}回・料金目安 ${fareFormatted}）：${leg.lineName}で${leg.boardAt}から${leg.alightAt}まで（約${leg.durationMinutes}分）移動するよ！`;
+    ? `ステップ1（全${total}回・料金目安 ${fareFormatted}）：まずは一番近い${leg.alightAt}へ徒歩（約${leg.durationMinutes}分）で向かうのじゃ！`
+    : `ステップ${stepIndex + 1}（全${total}回・料金目安 ${fareFormatted}）：${leg.lineName}で${leg.boardAt}から${leg.alightAt}まで（約${leg.durationMinutes}分）移動するのじゃ！`;
 
   const shortSpeech = isFirst
     ? `ステップ1。一番近い${leg.alightAt}へ徒歩約${leg.durationMinutes}分。料金目安は約${Number(
@@ -1337,7 +1384,7 @@ function presentStep(stepIndex, shouldSpeakNow) {
         <p><span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-900 font-bold text-[11px] mr-1.5">行く・乗る</span>${leg.boardAt}</p>
         <p><span class="px-1.5 py-0.5 rounded bg-sky-100 text-sky-900 font-bold text-[11px] mr-1.5">ここまで</span>${leg.alightAt}</p>
         ${leg.note ? `<p class="text-xs text-slate-600">💡 ${leg.note}</p>` : ""}
-        <p class="text-xs font-bold text-indigo-700 pt-1">🗣️ 着いたら「着いたよ」、変えたい時は「〇〇に変えて」や「バスに変えて」と話しかけてね！</p>
+        <p class="text-xs font-bold text-indigo-700 pt-1">🗣️ 着いたら「着いたよ」、変えたい時は「〇〇に変えて」や「バスに変えて」と話しかけるがよい！</p>
       </div>
     `;
   }
@@ -1362,8 +1409,8 @@ function setListening(active) {
 
   if (active) {
     const promptBubble = stepNavActive
-      ? "着いたら「着いたよ」、変更なら「〇〇に変えて」って言ってね♪"
-      : "なんでも話しかけてね♪";
+      ? "着いたら「着いたよ」、変更なら「〇〇に変えて」と言うのじゃ♪"
+      : "何でも話しかけるがよい♪";
     setCharacterState("listening", promptBubble);
     if ($("voiceBox")) $("voiceBox").classList.remove("hidden");
     if ($("voiceStatus")) $("voiceStatus").textContent = "🎙️ 話しかけてください...";
@@ -1381,7 +1428,7 @@ function startVoice() {
     if ($("voiceText")) $("voiceText").textContent = "Chrome や Safari をご利用ください。";
     setCharacterState(
       "error",
-      "ごめんね、このブラウザでは音声認識が使えないみたい。"
+      "すまぬ、このブラウザでは音声認識が使えぬようじゃ。"
     );
     return;
   }
@@ -1411,7 +1458,7 @@ function startVoice() {
     if ($("voiceStatus")) {
       $("voiceStatus").textContent = "聞き取れませんでした。もう一度話しかけてください。";
     }
-    setCharacterState("error", "うまく聞き取れなかったよ。もう一度話しかけてね。");
+    setCharacterState("error", "うまく聞き取れなんだ。もう一度話しかけるがよい。");
   };
   recognition.onend = async () => {
     setListening(false);
@@ -1444,9 +1491,9 @@ function startVoice() {
     const helpMode = isStepHelpRequest(spoken);
 
     if (changingMidway) {
-      setCharacterState("thinking", "了解♪ 条件を変えて調べ直すね！");
+      setCharacterState("thinking", "心得た♪ 条件を変えて調べ直すぞ！");
     } else {
-      setCharacterState("thinking", `「${spoken}」だね。駅と料金を調べるよ♪`);
+      setCharacterState("thinking", `「${spoken}」じゃな。駅と料金を調べるぞ♪`);
     }
 
     if (p.to && $("destination")) $("destination").value = p.to;
@@ -1481,7 +1528,7 @@ function renderAgentReply(origin, destination, preference, shouldAutoSpeak) {
 
   if (!best) {
     stepNavActive = false;
-    const msg = "ルートが見つかりませんでした。別の場所を教えてください。";
+    const msg = "ルートが見つからなかったようじゃ。別の場所を教えるがよい。";
     if ($("aiReplyLead")) $("aiReplyLead").textContent = msg;
     if ($("aiReplyHighlights")) $("aiReplyHighlights").innerHTML = "";
     speechScript = msg;
@@ -1599,7 +1646,7 @@ if ($("searchForm")) {
 
     setCharacterState(
       "thinking",
-      `一番近い駅と料金目安を確認して、${destination || "目的地"}までを調べているよ♪`
+      `一番近い駅と料金目安を確認して、${destination || "目的地"}までを調べておるぞ♪`
     );
     if ($("emptyState")) $("emptyState").classList.add("hidden");
     if ($("errorState")) $("errorState").classList.add("hidden");
@@ -1649,7 +1696,7 @@ if ($("searchForm")) {
         $("errorState").textContent = "エラー: " + err.message;
         $("errorState").classList.remove("hidden");
       }
-      setCharacterState("error", "エラーが起きたよ。もう一度試してね。");
+      setCharacterState("error", "エラーが起きたようじゃ。もう一度試すがよい。");
       if (handsFreeEnabled && currentMode === "voice") {
         sayShortPhrase("エラーが起きました。もう一度話しかけてください。", true);
       }
