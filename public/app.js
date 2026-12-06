@@ -17,6 +17,14 @@ let idleExprTimer = null;
 let talkExprTimer = null;
 let cachedCuteVoice = null;
 
+let animRafId = null;
+let animStateKey = "idle";
+let animFrameIndex = 0;
+let animPrevFrame = null;
+let animLastStepTime = 0;
+let animStepDurationMs = 360;
+let animCrossfadeMs = 140;
+
 const CHARACTER_PROFILES = {
   robo: {
     id: "robo",
@@ -64,28 +72,48 @@ const CHARACTER_PROFILES = {
   koi: {
     id: "koi",
     name: "コイロボ",
+    inbetweenSources: ["./koi_inbetween.png", "./koi_inbetween.jpg"],
+    inbetweenCols: 4,
+    inbetweenRows: 2,
+    inbetweenInsetRatio: 0.015,
     sources: ["./koiai.png", "./koi_3.jpg", "./koi_2.jpg", "./koi.png", "./koi.jpg"],
     cols: 4,
     rows: 5,
     insetRatio: 0.025,
     frames: {
       idle: [
-        [0, 0], [1, 0], [2, 0], [3, 0],
-      ],
-      thinking: [
-        [0, 1], [1, 1], [2, 1], [3, 1],
+        { sheet: "inbetween", col: 0, row: 0 },
+        { sheet: "inbetween", col: 1, row: 0 },
+        { sheet: "inbetween", col: 2, row: 0 },
+        { sheet: "inbetween", col: 3, row: 0 },
       ],
       speaking: [
-        [0, 2], [1, 2], [2, 2], [3, 2],
+        { sheet: "inbetween", col: 0, row: 1 },
+        { sheet: "inbetween", col: 1, row: 1 },
+        { sheet: "inbetween", col: 2, row: 1 },
+        { sheet: "inbetween", col: 3, row: 1 },
+      ],
+      thinking: [
+        { sheet: "main", col: 0, row: 1 },
+        { sheet: "main", col: 1, row: 1 },
+        { sheet: "main", col: 2, row: 1 },
+        { sheet: "main", col: 3, row: 1 },
       ],
       listening: [
-        [0, 3], [1, 3], [2, 3],
+        { sheet: "main", col: 0, row: 3 },
+        { sheet: "main", col: 1, row: 3 },
+        { sheet: "main", col: 2, row: 3 },
       ],
       happy: [
-        [1, 3], [2, 3], [3, 3], [2, 3],
+        { sheet: "inbetween", col: 2, row: 1 },
+        { sheet: "main", col: 1, row: 3 },
+        { sheet: "main", col: 2, row: 3 },
+        { sheet: "main", col: 3, row: 3 },
       ],
       error: [
-        [1, 4], [2, 4], [3, 4],
+        { sheet: "main", col: 1, row: 4 },
+        { sheet: "main", col: 2, row: 4 },
+        { sheet: "main", col: 3, row: 4 },
       ],
     },
     pitch: 0.92,
@@ -98,8 +126,9 @@ const CHARACTER_PROFILES = {
 let currentCharId = localStorage.getItem("navirobo_char_id") || "koi";
 if (!CHARACTER_PROFILES[currentCharId]) currentCharId = "koi";
 
-const resolvedSpriteCanvasCache = {};
-let activeSpriteCanvas = null;
+const spriteSheetCache = {};
+let activeMainCanvas = null;
+let activeInbetweenCanvas = null;
 
 let stepNavActive = false;
 let currentStepIndex = 0;
@@ -271,7 +300,16 @@ function sayShortPhrase(phrase, continueListeningAfter = false) {
   speakNextChunk();
 }
 
-function createTransparentSpriteCanvas(img) {
+function hasExistingTransparency(data) {
+  for (let i = 3; i < data.length; i += 4) {
+    if (data[i] < 250) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function createPreparedSpriteCanvas(img, gridCols = 4, gridRows = 5) {
   const w = img.naturalWidth;
   const h = img.naturalHeight;
   const canvas = document.createElement("canvas");
@@ -283,12 +321,17 @@ function createTransparentSpriteCanvas(img) {
   try {
     const imageData = ctx.getImageData(0, 0, w, h);
     const data = imageData.data;
+
+    // すでに背景透明（アルファ値あり）の画像ならそのまま保持する
+    if (hasExistingTransparency(data)) {
+      return canvas;
+    }
+
     const visited = new Uint8Array(w * h);
     const stack = [];
 
     const isBlackBg = (idx) => {
       const p = idx * 4;
-      if (data[p + 3] < 20) return true;
       return data[p] < 42 && data[p + 1] < 42 && data[p + 2] < 46;
     };
 
@@ -300,7 +343,6 @@ function createTransparentSpriteCanvas(img) {
       if (isBlackBg(idx)) stack.push(idx);
     };
 
-    // 外周および仕切り線付近から黒背景を透過
     for (let x = 0; x < w; x++) {
       pushIfBg(x, 0);
       pushIfBg(x, h - 1);
@@ -310,18 +352,15 @@ function createTransparentSpriteCanvas(img) {
       pushIfBg(w - 1, y);
     }
 
-    // グリッド境界線（4x5など）からもフラッドフィル開始してセル間の黒背景を確実に除去
-    const cols = 4;
-    const rows = 5;
-    for (let c = 1; c < cols; c++) {
-      const gx = Math.floor((w * c) / cols);
+    for (let c = 1; c < gridCols; c++) {
+      const gx = Math.floor((w * c) / gridCols);
       for (let y = 0; y < h; y++) {
         pushIfBg(gx - 2, y);
         pushIfBg(gx + 2, y);
       }
     }
-    for (let r = 1; r < rows; r++) {
-      const gy = Math.floor((h * r) / rows);
+    for (let r = 1; r < gridRows; r++) {
+      const gy = Math.floor((h * r) / gridRows);
       for (let x = 0; x < w; x++) {
         pushIfBg(x, gy - 2);
         pushIfBg(x, gy + 2);
@@ -367,23 +406,67 @@ function createTransparentSpriteCanvas(img) {
   return canvas;
 }
 
-function drawFrameToContainer(containerEl, col, row) {
-  if (!containerEl || !activeSpriteCanvas) return;
+function normalizeFrameSpec(frameItem) {
+  if (Array.isArray(frameItem)) {
+    return {
+      sheet: "main",
+      col: Number(frameItem[0] || 0),
+      row: Number(frameItem[1] || 0),
+    };
+  }
+  if (frameItem && typeof frameItem === "object") {
+    return {
+      sheet: frameItem.sheet === "inbetween" ? "inbetween" : "main",
+      col: Number(frameItem.col || 0),
+      row: Number(frameItem.row || 0),
+    };
+  }
+  return { sheet: "main", col: 0, row: 0 };
+}
+
+function getFrameSourceInfo(frameItem) {
   const profile = getCharProfile();
-  const safeCol = Math.max(0, Math.min(profile.cols - 1, col));
-  const safeRow = Math.max(0, Math.min(profile.rows - 1, row));
+  const spec = normalizeFrameSpec(frameItem);
+  const useInbetween = spec.sheet === "inbetween" && activeInbetweenCanvas;
+  const sheetCanvas = useInbetween ? activeInbetweenCanvas : activeMainCanvas;
+  if (!sheetCanvas) return null;
 
-  const cellW = Math.floor(activeSpriteCanvas.width / profile.cols);
-  const cellH = Math.floor(activeSpriteCanvas.height / profile.rows);
-  if (cellW <= 0 || cellH <= 0) return;
+  const cols = useInbetween ? profile.inbetweenCols || 4 : profile.cols;
+  const rows = useInbetween ? profile.inbetweenRows || 2 : profile.rows;
+  const insetRatio = useInbetween
+    ? profile.inbetweenInsetRatio ?? 0.015
+    : profile.insetRatio || 0;
 
-  const insetRatio = profile.insetRatio || 0;
+  const safeCol = Math.max(0, Math.min(cols - 1, spec.col));
+  const safeRow = Math.max(0, Math.min(rows - 1, spec.row));
+
+  const cellW = Math.floor(sheetCanvas.width / cols);
+  const cellH = Math.floor(sheetCanvas.height / rows);
   const padX = Math.floor(cellW * insetRatio);
   const padY = Math.floor(cellH * insetRatio);
-  const srcX = safeCol * cellW + padX;
-  const srcY = safeRow * cellH + padY;
-  const srcW = Math.max(1, cellW - padX * 2);
-  const srcH = Math.max(1, cellH - padY * 2);
+
+  return {
+    canvas: sheetCanvas,
+    sx: safeCol * cellW + padX,
+    sy: safeRow * cellH + padY,
+    sw: Math.max(1, cellW - padX * 2),
+    sh: Math.max(1, cellH - padY * 2),
+  };
+}
+
+function renderSmoothSpriteFrame(
+  containerEl,
+  prevFrameItem,
+  currFrameItem,
+  blendT,
+  nowMs,
+  stateKey
+) {
+  if (!containerEl) return;
+  const currInfo = getFrameSourceInfo(currFrameItem);
+  if (!currInfo) return;
+
+  const { canvas, sx, sy, sw, sh } = currInfo;
 
   let frameCanvas = containerEl.querySelector("canvas.sprite-frame-canvas");
   if (!frameCanvas) {
@@ -393,62 +476,153 @@ function drawFrameToContainer(containerEl, col, row) {
     containerEl.appendChild(frameCanvas);
   }
 
-  if (frameCanvas.width !== srcW || frameCanvas.height !== srcH) {
-    frameCanvas.width = srcW;
-    frameCanvas.height = srcH;
+  if (frameCanvas.width !== sw || frameCanvas.height !== sh) {
+    frameCanvas.width = sw;
+    frameCanvas.height = sh;
   }
 
   const ctx = frameCanvas.getContext("2d");
-  ctx.clearRect(0, 0, srcW, srcH);
-  ctx.drawImage(
-    activeSpriteCanvas,
-    srcX,
-    srcY,
-    srcW,
-    srcH,
-    0,
-    0,
-    srcW,
-    srcH
-  );
+  ctx.clearRect(0, 0, sw, sh);
+
+  const phase = nowMs * 0.004;
+  const breathScale =
+    stateKey === "speaking"
+      ? 1 + Math.sin(nowMs * 0.014) * 0.018
+      : 1 + Math.sin(phase) * 0.01;
+  const bobY =
+    stateKey === "thinking"
+      ? Math.sin(nowMs * 0.006) * 2.5
+      : Math.sin(phase) * 2.0;
+  const tiltRad =
+    stateKey === "thinking"
+      ? Math.sin(nowMs * 0.005) * 0.035
+      : Math.sin(phase * 0.8) * 0.012;
+
+  ctx.save();
+  ctx.translate(sw * 0.5, sh * 0.5 + bobY);
+  ctx.rotate(tiltRad);
+  ctx.scale(breathScale, breathScale);
+  ctx.translate(-sw * 0.5, -sh * 0.5);
+
+  const prevInfo = prevFrameItem ? getFrameSourceInfo(prevFrameItem) : null;
+  if (prevInfo && blendT < 1) {
+    ctx.globalAlpha = 1 - blendT;
+    ctx.drawImage(
+      prevInfo.canvas,
+      prevInfo.sx,
+      prevInfo.sy,
+      prevInfo.sw,
+      prevInfo.sh,
+      0,
+      0,
+      sw,
+      sh
+    );
+    ctx.globalAlpha = blendT;
+    ctx.drawImage(canvas, sx, sy, sw, sh, 0, 0, sw, sh);
+    ctx.globalAlpha = 1;
+  } else {
+    ctx.drawImage(canvas, sx, sy, sw, sh, 0, 0, sw, sh);
+  }
+
+  ctx.restore();
+}
+
+function drawStaticFrameToContainer(containerEl, frameItem) {
+  if (!containerEl) return;
+  const info = getFrameSourceInfo(frameItem);
+  if (!info) return;
+
+  const { canvas, sx, sy, sw, sh } = info;
+  let frameCanvas = containerEl.querySelector("canvas.sprite-frame-canvas");
+  if (!frameCanvas) {
+    frameCanvas = document.createElement("canvas");
+    frameCanvas.className = "sprite-frame-canvas";
+    containerEl.innerHTML = "";
+    containerEl.appendChild(frameCanvas);
+  }
+
+  if (frameCanvas.width !== sw || frameCanvas.height !== sh) {
+    frameCanvas.width = sw;
+    frameCanvas.height = sh;
+  }
+
+  const ctx = frameCanvas.getContext("2d");
+  ctx.clearRect(0, 0, sw, sh);
+  ctx.drawImage(canvas, sx, sy, sw, sh, 0, 0, sw, sh);
 }
 
 function renderAllStaticPreviews() {
+  const firstFrame = getCharProfile().frames.idle?.[0] || { sheet: "main", col: 0, row: 0 };
   document.querySelectorAll(".stand-loading, .stand-mini").forEach((el) => {
-    drawFrameToContainer(el, 0, 0);
+    drawStaticFrameToContainer(el, firstFrame);
   });
 }
 
-function resolveCharSpriteImage(charId = currentCharId, onLoaded) {
-  const profile = CHARACTER_PROFILES[charId] || CHARACTER_PROFILES.koi;
-  if (resolvedSpriteCanvasCache[profile.id]) {
-    activeSpriteCanvas = resolvedSpriteCanvasCache[profile.id];
-    renderAllStaticPreviews();
-    setCharacterState("idle");
-    if (onLoaded) onLoaded();
+function loadFirstAvailableCanvas(sourcesList, gridCols, gridRows, cacheKey, onDone) {
+  if (!Array.isArray(sourcesList) || !sourcesList.length) {
+    if (onDone) onDone(null);
+    return;
+  }
+  if (spriteSheetCache[cacheKey]) {
+    if (onDone) onDone(spriteSheetCache[cacheKey]);
     return;
   }
 
-  const candidatesSrc = profile.sources;
   const tryNext = (index) => {
-    if (index >= candidatesSrc.length) return;
-    const src = candidatesSrc[index];
+    if (index >= sourcesList.length) {
+      if (onDone) onDone(null);
+      return;
+    }
+    const src = sourcesList[index];
     const probe = new Image();
     probe.onload = () => {
-      const spriteCanvas = createTransparentSpriteCanvas(probe);
-      resolvedSpriteCanvasCache[profile.id] = spriteCanvas;
-      if (currentCharId === profile.id) {
-        activeSpriteCanvas = spriteCanvas;
-        renderAllStaticPreviews();
-        setCharacterState("idle");
-        if (onLoaded) onLoaded();
-      }
+      const prepared = createPreparedSpriteCanvas(probe, gridCols, gridRows);
+      spriteSheetCache[cacheKey] = prepared;
+      if (onDone) onDone(prepared);
     };
     probe.onerror = () => tryNext(index + 1);
     probe.src = src;
   };
 
   tryNext(0);
+}
+
+function resolveCharSpriteImage(charId = currentCharId, onLoaded) {
+  const profile = CHARACTER_PROFILES[charId] || CHARACTER_PROFILES.koi;
+  const targetId = profile.id;
+
+  loadFirstAvailableCanvas(
+    profile.sources,
+    profile.cols,
+    profile.rows,
+    `${targetId}_main`,
+    (mainCanvas) => {
+      if (currentCharId !== targetId) return;
+      activeMainCanvas = mainCanvas;
+
+      if (profile.inbetweenSources) {
+        loadFirstAvailableCanvas(
+          profile.inbetweenSources,
+          profile.inbetweenCols || 4,
+          profile.inbetweenRows || 2,
+          `${targetId}_inbetween`,
+          (inbetweenCanvas) => {
+            if (currentCharId !== targetId) return;
+            activeInbetweenCanvas = inbetweenCanvas;
+            renderAllStaticPreviews();
+            setCharacterState("idle");
+            if (onLoaded) onLoaded();
+          }
+        );
+      } else {
+        activeInbetweenCanvas = null;
+        renderAllStaticPreviews();
+        setCharacterState("idle");
+        if (onLoaded) onLoaded();
+      }
+    }
+  );
 }
 
 window.switchCharacter = (charId, announce = true) => {
@@ -466,35 +640,88 @@ window.switchCharacter = (charId, announce = true) => {
   });
 };
 
-function setStandFrame(el, col, row) {
-  drawFrameToContainer(el, col, row);
-}
-
 function stopExprLoops() {
   clearInterval(idleExprTimer);
   clearInterval(talkExprTimer);
   idleExprTimer = null;
   talkExprTimer = null;
+  if (animRafId !== null) {
+    cancelAnimationFrame(animRafId);
+    animRafId = null;
+  }
+}
+
+function startSmoothFrameLoop(framesList, stepMs, crossfadeMs, stateKey) {
+  stopExprLoops();
+  const list = Array.isArray(framesList) ? framesList : [framesList];
+  if (!list.length) return;
+
+  animStateKey = stateKey;
+  animFrameIndex = 0;
+  animPrevFrame = null;
+  animStepDurationMs = stepMs;
+  animCrossfadeMs = Math.min(crossfadeMs, Math.floor(stepMs * 0.6));
+  animLastStepTime = performance.now();
+
+  const tick = (nowMs) => {
+    if (!activeMainCanvas && !activeInbetweenCanvas) {
+      animRafId = requestAnimationFrame(tick);
+      return;
+    }
+
+    const elapsed = nowMs - animLastStepTime;
+    if (list.length > 1 && elapsed >= animStepDurationMs) {
+      animPrevFrame = list[animFrameIndex % list.length];
+      animFrameIndex = (animFrameIndex + 1) % list.length;
+      animLastStepTime = nowMs;
+    }
+
+    const sinceStep = nowMs - animLastStepTime;
+    const blendT =
+      animPrevFrame && animCrossfadeMs > 0
+        ? Math.min(1, Math.max(0, sinceStep / animCrossfadeMs))
+        : 1;
+
+    if (blendT >= 1) {
+      animPrevFrame = null;
+    }
+
+    const currFrame = list[animFrameIndex % list.length];
+    const standSprite = $("standSprite");
+    const replySprite = $("replyStandSprite");
+
+    if (standSprite) {
+      renderSmoothSpriteFrame(
+        standSprite,
+        animPrevFrame,
+        currFrame,
+        blendT,
+        nowMs,
+        animStateKey
+      );
+    }
+    if (
+      replySprite &&
+      (animStateKey === "idle" || animStateKey === "speaking" || animStateKey === "happy")
+    ) {
+      renderSmoothSpriteFrame(
+        replySprite,
+        animPrevFrame,
+        currFrame,
+        blendT,
+        nowMs,
+        animStateKey
+      );
+    }
+
+    animRafId = requestAnimationFrame(tick);
+  };
+
+  animRafId = requestAnimationFrame(tick);
 }
 
 function startIdleAnimation() {
-  stopExprLoops();
-  const standSprite = $("standSprite");
-  const replySprite = $("replyStandSprite");
-  const frames = getCharProfile().frames.idle;
-  let idx = 0;
-
-  const applyCurrent = () => {
-    const [col, row] = frames[idx % frames.length];
-    setStandFrame(standSprite, col, row);
-    setStandFrame(replySprite, col, row);
-  };
-
-  applyCurrent();
-  idleExprTimer = setInterval(() => {
-    idx += 1;
-    applyCurrent();
-  }, 360);
+  startSmoothFrameLoop(getCharProfile().frames.idle, 420, 160, "idle");
 }
 
 function switchScreen(mode) {
@@ -527,13 +754,10 @@ if ($("tabInputBtn")) $("tabInputBtn").onclick = () => switchScreen("input");
 
 function setCharacterState(state, bubbleText) {
   const avatar = $("avatarWrap");
-  const standSprite = $("standSprite");
   const replyAvatar = $("replyAvatarWrap");
-  const replySprite = $("replyStandSprite");
   const badge = $("charStateBadge");
   const profile = getCharProfile();
 
-  stopExprLoops();
   if (avatar) {
     avatar.classList.remove("char-idle", "char-listening", "char-speaking", "char-happy");
   }
@@ -543,17 +767,7 @@ function setCharacterState(state, bubbleText) {
 
   if (state === "listening") {
     if (avatar) avatar.classList.add("char-listening");
-    const listenFrames = profile.frames.listening;
-    let idx = 0;
-    const applyListen = () => {
-      const [col, row] = listenFrames[idx % listenFrames.length];
-      setStandFrame(standSprite, col, row);
-    };
-    applyListen();
-    talkExprTimer = setInterval(() => {
-      idx += 1;
-      applyListen();
-    }, 300);
+    startSmoothFrameLoop(profile.frames.listening, 340, 130, "listening");
     if (badge) {
       badge.textContent = "👂 聞き取り中";
       badge.className = "text-[10px] font-bold px-2.5 py-1 rounded-full bg-indigo-100 text-indigo-700";
@@ -561,35 +775,14 @@ function setCharacterState(state, bubbleText) {
   } else if (state === "speaking") {
     if (avatar) avatar.classList.add("char-speaking");
     if (replyAvatar) replyAvatar.classList.add("char-speaking");
-    const talkFrames = profile.frames.speaking;
-    let idx = 0;
-    const applyTalk = () => {
-      const [col, row] = talkFrames[idx % talkFrames.length];
-      setStandFrame(standSprite, col, row);
-      setStandFrame(replySprite, col, row);
-    };
-    applyTalk();
-    talkExprTimer = setInterval(() => {
-      idx += 1;
-      applyTalk();
-    }, 220);
+    startSmoothFrameLoop(profile.frames.speaking, 220, 95, "speaking");
     if (badge) {
       badge.textContent = "💬 お話し中";
       badge.className = "text-[10px] font-bold px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-700";
     }
   } else if (state === "thinking") {
     if (avatar) avatar.classList.add("char-idle");
-    const thinkFrames = profile.frames.thinking;
-    let idx = 0;
-    const applyThink = () => {
-      const [col, row] = thinkFrames[idx % thinkFrames.length];
-      setStandFrame(standSprite, col, row);
-    };
-    applyThink();
-    talkExprTimer = setInterval(() => {
-      idx += 1;
-      applyThink();
-    }, 320);
+    startSmoothFrameLoop(profile.frames.thinking, 360, 140, "thinking");
     if (badge) {
       badge.textContent = "🔍 考え中";
       badge.className = "text-[10px] font-bold px-2.5 py-1 rounded-full bg-amber-100 text-amber-800";
@@ -597,39 +790,19 @@ function setCharacterState(state, bubbleText) {
   } else if (state === "happy") {
     if (avatar) avatar.classList.add("char-happy");
     if (replyAvatar) replyAvatar.classList.add("char-happy");
-    const happyFrames = profile.frames.happy || profile.frames.speaking;
-    let idx = 0;
-    const applyHappy = () => {
-      const [col, row] = happyFrames[idx % happyFrames.length];
-      setStandFrame(standSprite, col, row);
-      setStandFrame(replySprite, col, row);
-    };
-    applyHappy();
-    talkExprTimer = setInterval(() => {
-      idx += 1;
-      applyHappy();
-    }, 260);
+    startSmoothFrameLoop(
+      profile.frames.happy || profile.frames.speaking,
+      260,
+      110,
+      "happy"
+    );
     if (badge) {
       badge.textContent = "✨ 到着・完了！";
       badge.className = "text-[10px] font-bold px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800";
     }
   } else if (state === "error") {
     if (avatar) avatar.classList.add("char-idle");
-    const errorFrames = Array.isArray(profile.frames.error[0])
-      ? profile.frames.error
-      : [profile.frames.error];
-    let idx = 0;
-    const applyError = () => {
-      const [errCol, errRow] = errorFrames[idx % errorFrames.length];
-      setStandFrame(standSprite, errCol, errRow);
-    };
-    applyError();
-    if (errorFrames.length > 1) {
-      talkExprTimer = setInterval(() => {
-        idx += 1;
-        applyError();
-      }, 340);
-    }
+    startSmoothFrameLoop(profile.frames.error, 400, 140, "error");
     if (badge) {
       badge.textContent = "⚠️ エラー";
       badge.className = "text-[10px] font-bold px-2.5 py-1 rounded-full bg-rose-100 text-rose-700";
