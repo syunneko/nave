@@ -20,10 +20,8 @@ let cachedCuteVoice = null;
 let animRafId = null;
 let animStateKey = "idle";
 let animFrameIndex = 0;
-let animPrevFrame = null;
 let animLastStepTime = 0;
-let animStepDurationMs = 360;
-let animCrossfadeMs = 140;
+let animStepDurationMs = 450;
 
 const CHARACTER_PROFILES = {
   robo: {
@@ -82,16 +80,16 @@ const CHARACTER_PROFILES = {
     insetRatio: 0.025,
     frames: {
       idle: [
-        { sheet: "inbetween", col: 0, row: 0 },
         { sheet: "inbetween", col: 1, row: 0 },
         { sheet: "inbetween", col: 2, row: 0 },
         { sheet: "inbetween", col: 3, row: 0 },
+        { sheet: "inbetween", col: 2, row: 0 },
       ],
       speaking: [
         { sheet: "inbetween", col: 0, row: 1 },
         { sheet: "inbetween", col: 1, row: 1 },
-        { sheet: "inbetween", col: 2, row: 1 },
         { sheet: "inbetween", col: 3, row: 1 },
+        { sheet: "inbetween", col: 1, row: 1 },
       ],
       thinking: [
         { sheet: "main", col: 0, row: 1 },
@@ -322,7 +320,6 @@ function createPreparedSpriteCanvas(img, gridCols = 4, gridRows = 5) {
     const imageData = ctx.getImageData(0, 0, w, h);
     const data = imageData.data;
 
-    // すでに背景透明（アルファ値あり）の画像ならそのまま保持する
     if (hasExistingTransparency(data)) {
       return canvas;
     }
@@ -454,40 +451,42 @@ function getFrameSourceInfo(frameItem) {
   };
 }
 
-function renderSmoothSpriteFrame(
-  containerEl,
-  prevFrameItem,
-  currFrameItem,
-  blendT,
-  nowMs,
-  stateKey
-) {
-  if (!containerEl) return;
-  const currInfo = getFrameSourceInfo(currFrameItem);
-  if (!currInfo) return;
-
-  const { canvas, sx, sy, sw, sh } = currInfo;
-
+function ensureFixedFrameCanvas(containerEl) {
   let frameCanvas = containerEl.querySelector("canvas.sprite-frame-canvas");
   if (!frameCanvas) {
     frameCanvas = document.createElement("canvas");
     frameCanvas.className = "sprite-frame-canvas";
+    frameCanvas.width = 240;
+    frameCanvas.height = 240;
     containerEl.innerHTML = "";
     containerEl.appendChild(frameCanvas);
   }
+  return frameCanvas;
+}
 
-  if (frameCanvas.width !== sw || frameCanvas.height !== sh) {
-    frameCanvas.width = sw;
-    frameCanvas.height = sh;
-  }
+function drawAspectFitFrame(ctx, canvasSize, info) {
+  const scale = Math.min(canvasSize / info.sw, canvasSize / info.sh);
+  const dw = info.sw * scale;
+  const dh = info.sh * scale;
+  const dx = (canvasSize - dw) * 0.5;
+  const dy = (canvasSize - dh) * 0.5;
+  ctx.drawImage(info.canvas, info.sx, info.sy, info.sw, info.sh, dx, dy, dw, dh);
+}
 
+function renderSmoothSpriteFrame(containerEl, currFrameItem, nowMs, stateKey) {
+  if (!containerEl) return;
+  const info = getFrameSourceInfo(currFrameItem);
+  if (!info) return;
+
+  const frameCanvas = ensureFixedFrameCanvas(containerEl);
+  const size = frameCanvas.width;
   const ctx = frameCanvas.getContext("2d");
-  ctx.clearRect(0, 0, sw, sh);
+  ctx.clearRect(0, 0, size, size);
 
   const phase = nowMs * 0.004;
   const breathScale =
     stateKey === "speaking"
-      ? 1 + Math.sin(nowMs * 0.014) * 0.018
+      ? 1 + Math.sin(nowMs * 0.014) * 0.016
       : 1 + Math.sin(phase) * 0.01;
   const bobY =
     stateKey === "thinking"
@@ -495,36 +494,16 @@ function renderSmoothSpriteFrame(
       : Math.sin(phase) * 2.0;
   const tiltRad =
     stateKey === "thinking"
-      ? Math.sin(nowMs * 0.005) * 0.035
-      : Math.sin(phase * 0.8) * 0.012;
+      ? Math.sin(nowMs * 0.005) * 0.03
+      : Math.sin(phase * 0.8) * 0.01;
 
   ctx.save();
-  ctx.translate(sw * 0.5, sh * 0.5 + bobY);
+  ctx.translate(size * 0.5, size * 0.5 + bobY);
   ctx.rotate(tiltRad);
   ctx.scale(breathScale, breathScale);
-  ctx.translate(-sw * 0.5, -sh * 0.5);
+  ctx.translate(-size * 0.5, -size * 0.5);
 
-  const prevInfo = prevFrameItem ? getFrameSourceInfo(prevFrameItem) : null;
-  if (prevInfo && blendT < 1) {
-    ctx.globalAlpha = 1 - blendT;
-    ctx.drawImage(
-      prevInfo.canvas,
-      prevInfo.sx,
-      prevInfo.sy,
-      prevInfo.sw,
-      prevInfo.sh,
-      0,
-      0,
-      sw,
-      sh
-    );
-    ctx.globalAlpha = blendT;
-    ctx.drawImage(canvas, sx, sy, sw, sh, 0, 0, sw, sh);
-    ctx.globalAlpha = 1;
-  } else {
-    ctx.drawImage(canvas, sx, sy, sw, sh, 0, 0, sw, sh);
-  }
-
+  drawAspectFitFrame(ctx, size, info);
   ctx.restore();
 }
 
@@ -533,23 +512,11 @@ function drawStaticFrameToContainer(containerEl, frameItem) {
   const info = getFrameSourceInfo(frameItem);
   if (!info) return;
 
-  const { canvas, sx, sy, sw, sh } = info;
-  let frameCanvas = containerEl.querySelector("canvas.sprite-frame-canvas");
-  if (!frameCanvas) {
-    frameCanvas = document.createElement("canvas");
-    frameCanvas.className = "sprite-frame-canvas";
-    containerEl.innerHTML = "";
-    containerEl.appendChild(frameCanvas);
-  }
-
-  if (frameCanvas.width !== sw || frameCanvas.height !== sh) {
-    frameCanvas.width = sw;
-    frameCanvas.height = sh;
-  }
-
+  const frameCanvas = ensureFixedFrameCanvas(containerEl);
+  const size = frameCanvas.width;
   const ctx = frameCanvas.getContext("2d");
-  ctx.clearRect(0, 0, sw, sh);
-  ctx.drawImage(canvas, sx, sy, sw, sh, 0, 0, sw, sh);
+  ctx.clearRect(0, 0, size, size);
+  drawAspectFitFrame(ctx, size, info);
 }
 
 function renderAllStaticPreviews() {
@@ -651,16 +618,14 @@ function stopExprLoops() {
   }
 }
 
-function startSmoothFrameLoop(framesList, stepMs, crossfadeMs, stateKey) {
+function startSmoothFrameLoop(framesList, stepMs, stateKey) {
   stopExprLoops();
   const list = Array.isArray(framesList) ? framesList : [framesList];
   if (!list.length) return;
 
   animStateKey = stateKey;
   animFrameIndex = 0;
-  animPrevFrame = null;
   animStepDurationMs = stepMs;
-  animCrossfadeMs = Math.min(crossfadeMs, Math.floor(stepMs * 0.6));
   animLastStepTime = performance.now();
 
   const tick = (nowMs) => {
@@ -671,19 +636,8 @@ function startSmoothFrameLoop(framesList, stepMs, crossfadeMs, stateKey) {
 
     const elapsed = nowMs - animLastStepTime;
     if (list.length > 1 && elapsed >= animStepDurationMs) {
-      animPrevFrame = list[animFrameIndex % list.length];
       animFrameIndex = (animFrameIndex + 1) % list.length;
       animLastStepTime = nowMs;
-    }
-
-    const sinceStep = nowMs - animLastStepTime;
-    const blendT =
-      animPrevFrame && animCrossfadeMs > 0
-        ? Math.min(1, Math.max(0, sinceStep / animCrossfadeMs))
-        : 1;
-
-    if (blendT >= 1) {
-      animPrevFrame = null;
     }
 
     const currFrame = list[animFrameIndex % list.length];
@@ -691,27 +645,13 @@ function startSmoothFrameLoop(framesList, stepMs, crossfadeMs, stateKey) {
     const replySprite = $("replyStandSprite");
 
     if (standSprite) {
-      renderSmoothSpriteFrame(
-        standSprite,
-        animPrevFrame,
-        currFrame,
-        blendT,
-        nowMs,
-        animStateKey
-      );
+      renderSmoothSpriteFrame(standSprite, currFrame, nowMs, animStateKey);
     }
     if (
       replySprite &&
       (animStateKey === "idle" || animStateKey === "speaking" || animStateKey === "happy")
     ) {
-      renderSmoothSpriteFrame(
-        replySprite,
-        animPrevFrame,
-        currFrame,
-        blendT,
-        nowMs,
-        animStateKey
-      );
+      renderSmoothSpriteFrame(replySprite, currFrame, nowMs, animStateKey);
     }
 
     animRafId = requestAnimationFrame(tick);
@@ -721,7 +661,7 @@ function startSmoothFrameLoop(framesList, stepMs, crossfadeMs, stateKey) {
 }
 
 function startIdleAnimation() {
-  startSmoothFrameLoop(getCharProfile().frames.idle, 420, 160, "idle");
+  startSmoothFrameLoop(getCharProfile().frames.idle, 460, "idle");
 }
 
 function switchScreen(mode) {
@@ -767,7 +707,7 @@ function setCharacterState(state, bubbleText) {
 
   if (state === "listening") {
     if (avatar) avatar.classList.add("char-listening");
-    startSmoothFrameLoop(profile.frames.listening, 340, 130, "listening");
+    startSmoothFrameLoop(profile.frames.listening, 380, "listening");
     if (badge) {
       badge.textContent = "👂 聞き取り中";
       badge.className = "text-[10px] font-bold px-2.5 py-1 rounded-full bg-indigo-100 text-indigo-700";
@@ -775,14 +715,14 @@ function setCharacterState(state, bubbleText) {
   } else if (state === "speaking") {
     if (avatar) avatar.classList.add("char-speaking");
     if (replyAvatar) replyAvatar.classList.add("char-speaking");
-    startSmoothFrameLoop(profile.frames.speaking, 220, 95, "speaking");
+    startSmoothFrameLoop(profile.frames.speaking, 240, "speaking");
     if (badge) {
       badge.textContent = "💬 お話し中";
       badge.className = "text-[10px] font-bold px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-700";
     }
   } else if (state === "thinking") {
     if (avatar) avatar.classList.add("char-idle");
-    startSmoothFrameLoop(profile.frames.thinking, 360, 140, "thinking");
+    startSmoothFrameLoop(profile.frames.thinking, 400, "thinking");
     if (badge) {
       badge.textContent = "🔍 考え中";
       badge.className = "text-[10px] font-bold px-2.5 py-1 rounded-full bg-amber-100 text-amber-800";
@@ -792,8 +732,7 @@ function setCharacterState(state, bubbleText) {
     if (replyAvatar) replyAvatar.classList.add("char-happy");
     startSmoothFrameLoop(
       profile.frames.happy || profile.frames.speaking,
-      260,
-      110,
+      300,
       "happy"
     );
     if (badge) {
@@ -802,7 +741,7 @@ function setCharacterState(state, bubbleText) {
     }
   } else if (state === "error") {
     if (avatar) avatar.classList.add("char-idle");
-    startSmoothFrameLoop(profile.frames.error, 400, 140, "error");
+    startSmoothFrameLoop(profile.frames.error, 420, "error");
     if (badge) {
       badge.textContent = "⚠️ エラー";
       badge.className = "text-[10px] font-bold px-2.5 py-1 rounded-full bg-rose-100 text-rose-700";
