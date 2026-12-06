@@ -114,10 +114,10 @@ const CHARACTER_PROFILES = {
         { sheet: "main", col: 3, row: 4 },
       ],
     },
-    pitch: 0.92,
-    rate: 1.0,
-    greeting: "お主、どこへ向かうのじゃ？道案内も料金もわしに任せるがよい！",
-    switchMsg: "わしに交代じゃ！行き先でも何でも話しかけるがよい！",
+    pitch: 0.78,
+    rate: 0.9,
+    greeting: "うむ、お主か。どこへ向かうのじゃ？道案内も料金もこの長老に任せるがよい。",
+    switchMsg: "わしが代わったぞ。行き先でも何でも、ゆっくり話しかけるがよい。",
   },
 };
 
@@ -149,6 +149,21 @@ const MODE_BADGE = {
     '<span class="px-2 py-0.5 text-xs font-bold rounded bg-slate-100 text-slate-700 border border-slate-200">🚶 徒歩</span>',
 };
 
+function toElderSpeechStyle(text) {
+  let s = String(text || "").trim();
+  if (!s) return "";
+  if (currentCharId !== "koi") return s;
+
+  s = s
+    .replace(/です。/g, "であるぞ。")
+    .replace(/ます。/g, "のじゃ。")
+    .replace(/ください。/g, "がよい。")
+    .replace(/くださいね。/g, "のじゃ。")
+    .replace(/ね。/g, "じゃな。")
+    .replace(/よ。/g, "ぞ。");
+  return s;
+}
+
 function getCharProfile() {
   return CHARACTER_PROFILES[currentCharId] || CHARACTER_PROFILES.koi;
 }
@@ -161,14 +176,24 @@ function pickRobotJapaneseVoice() {
   const jaVoices = voices.filter((v) => /ja(-|_)?JP/i.test(v.lang));
   if (!jaVoices.length) return null;
 
-  const preferredKeywords = [
-    /google\s*日本語/i,
-    /espeak/i,
-    /robot/i,
-    /haruka/i,
-    /sayaka/i,
-    /kyoko/i,
-  ];
+  const preferredKeywords =
+    currentCharId === "koi"
+      ? [
+          /ichiro/i,
+          /otoya/i,
+          /kenji/i,
+          /google\s*日本語/i,
+          /espeak/i,
+          /haruka/i,
+        ]
+      : [
+          /google\s*日本語/i,
+          /espeak/i,
+          /robot/i,
+          /haruka/i,
+          /sayaka/i,
+          /kyoko/i,
+        ];
 
   for (const pat of preferredKeywords) {
     const matched = jaVoices.find((v) => pat.test(v.name));
@@ -190,7 +215,8 @@ if ("speechSynthesis" in window) {
 }
 
 function buildConciseSpeechChunks(rawText) {
-  const cleaned = String(rawText || "")
+  const styled = toElderSpeechStyle(rawText);
+  const cleaned = styled
     .replace(/（[^）]*）/g, "")
     .replace(/\([^)]*\)/g, "")
     .replace(/[♪♡★☆・]+/g, " ")
@@ -250,7 +276,8 @@ function sayShortPhrase(phrase, continueListeningAfter = false) {
   speechSynthesis.cancel();
   lastSpokenPhrase = joinedKey;
 
-  const robotVoice = pickRobotJapaneseVoice();
+  cachedCuteVoice = null;
+  const targetVoice = pickRobotJapaneseVoice();
   const profile = getCharProfile();
   let index = 0;
 
@@ -268,7 +295,7 @@ function sayShortPhrase(phrase, continueListeningAfter = false) {
     }
 
     const utterance = new SpeechSynthesisUtterance(chunks[index]);
-    if (robotVoice) utterance.voice = robotVoice;
+    if (targetVoice) utterance.voice = targetVoice;
     utterance.lang = "ja-JP";
     utterance.rate = profile.rate;
     utterance.pitch = profile.pitch;
@@ -285,7 +312,7 @@ function sayShortPhrase(phrase, continueListeningAfter = false) {
 
     utterance.onend = () => {
       index += 1;
-      speechQueueTimer = setTimeout(speakNextChunk, 280);
+      speechQueueTimer = setTimeout(speakNextChunk, 320);
     };
 
     utterance.onerror = () => {
@@ -595,6 +622,7 @@ function resolveCharSpriteImage(charId = currentCharId, onLoaded) {
 window.switchCharacter = (charId, announce = true) => {
   if (!CHARACTER_PROFILES[charId]) return;
   currentCharId = charId;
+  cachedCuteVoice = null;
   localStorage.setItem("navirobo_char_id", charId);
   const profile = getCharProfile();
   updateSettingsSummary();
@@ -825,7 +853,7 @@ if ($("saveSettingsBtn")) {
     const profile = getCharProfile();
     const msg = charChanged
       ? profile.switchMsg
-      : "設定を更新したよ♪ いつでも話しかけてね！";
+      : "うむ、設定を整えたぞ。いつでも話しかけるがよい。";
     setCharacterState(charChanged ? "happy" : "idle", msg);
     sayShortPhrase(msg, false);
   };
@@ -1112,7 +1140,7 @@ function renderNearbyStopsBox(spokenText, reply, nearbyData, destText) {
       </div>
       ${
         destText
-          ? `<p class="text-xs font-bold text-indigo-700 mt-2">💡 「${destText}」までの詳しい乗車ステップと料金を見たいときは「${destText}までいくらで行けるか教えて」と話しかけてね！</p>`
+          ? `<p class="text-xs font-bold text-indigo-700 mt-2">💡 「${destText}」までの詳しい乗車ステップと料金を見たいときは「${destText}までいくらで行けるか教えて」と話しかけるがよいぞ！</p>`
           : ""
       }
     `;
@@ -1232,7 +1260,7 @@ async function handleCasualConversation(spokenText) {
   const currentOriginBefore = $("origin") ? $("origin").value.trim() : "";
   setCharacterState(
     "thinking",
-    `「${spokenText}」じゃな。駅や料金の目安を調べておるぞ！`
+    `うむ、「${spokenText}」じゃな。駅や料金の目安を調べておるぞ。`
   );
   if ($("voiceStatus")) {
     $("voiceStatus").textContent = `${getCharProfile().name}が一番近い駅と料金目安を確認中...`;
@@ -1297,13 +1325,13 @@ async function handleCasualConversation(spokenText) {
       }),
     });
     const data = await res.json();
-    const reply = (data.reply || "話しかけてくれて嬉しいぞ！").trim();
+    const reply = toElderSpeechStyle(data.reply || "うむ、話しかけてくれて嬉しいぞ。");
 
     const st = nearbyData?.stations?.[0];
     const spokenSummary = activeRoute
-      ? `合計目安は約${activeRoute.fareYen.toLocaleString()}円です。`
+      ? `うむ、合計の料金目安は約${activeRoute.fareYen.toLocaleString()}円であるぞ。`
       : st
-      ? `一番近い駅は${st.name}で徒歩約${st.walkMinutes}分です。`
+      ? `うむ、一番近い駅は${st.name}で、徒歩約${st.walkMinutes}分じゃ。`
       : reply;
 
     chatHistory.push({ role: "user", text: spokenText });
@@ -1326,7 +1354,7 @@ async function handleCasualConversation(spokenText) {
       sayShortPhrase(speechScript, handsFreeEnabled);
     }
   } catch {
-    const fallback = "うまく繋がらなかったようじゃ。もう一回話しかけるがよい！";
+    const fallback = "ふむ、うまく繋がらなかったようじゃ。もう一度話しかけるがよい。";
     speechScript = fallback;
     setCharacterState("error", fallback);
     if (currentMode === "voice") {
@@ -1437,23 +1465,23 @@ function presentStep(stepIndex, shouldSpeakNow) {
       typeof route.fareYen === "number"
         ? `（料金目安 約¥${route.fareYen.toLocaleString()}）`
         : "";
-    const goalDisplay = `おつかれさま！${destName}に到着じゃ♪ ${fareText}`;
-    const goalSpeech = `おつかれさま。${destName}に到着です。料金目安は約${Number(
+    const goalDisplay = `うむ、よくぞ${destName}へたどり着いたのじゃ。${fareText}`;
+    const goalSpeech = `うむ、よくぞ${destName}へ到着したのじゃ。料金目安は約${Number(
       route.fareYen || 0
-    ).toLocaleString()}円です。`;
+    ).toLocaleString()}円であるぞ。`;
 
     if ($("aiReplyLead")) $("aiReplyLead").textContent = goalDisplay;
     if ($("aiReplyHighlights")) {
       $("aiReplyHighlights").innerHTML = `
         <div class="bg-emerald-50 border border-emerald-200 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm font-bold text-emerald-900">
-          🎉 全ステップ完了！目的地に着いたぞっ♪ 料金目安: 約¥${Number(
+          🎉 全行程完了じゃ。目的地に無事到着であるぞ。料金目安: 約¥${Number(
             route.fareYen || 0
           ).toLocaleString()}
         </div>
       `;
     }
     speechScript = goalSpeech;
-    setCharacterState("happy", "到着おめでとうじゃ♪ 見事じゃぞ！");
+    setCharacterState("happy", "無事の到着、誠におめでとうじゃ。");
     if (shouldSpeakNow) sayShortPhrase(speechScript, false);
     return true;
   }
@@ -1467,20 +1495,20 @@ function presentStep(stepIndex, shouldSpeakNow) {
   const fareFormatted = `約¥${Number(route.fareYen || 0).toLocaleString()}`;
 
   const displayLead = isFirst
-    ? `ステップ1（全${total}回・料金目安 ${fareFormatted}）：まずは一番近い${leg.alightAt}へ徒歩（約${leg.durationMinutes}分）で向かうのじゃ！`
-    : `ステップ${stepIndex + 1}（全${total}回・料金目安 ${fareFormatted}）：${leg.lineName}で${leg.boardAt}から${leg.alightAt}まで（約${leg.durationMinutes}分）移動するのじゃ！`;
+    ? `第一の歩（全${total}行程・料金目安 ${fareFormatted}）：まずは一番近い${leg.alightAt}へ徒歩（約${leg.durationMinutes}分）で向かうのじゃ。`
+    : `第${stepIndex + 1}の歩（全${total}行程・料金目安 ${fareFormatted}）：${leg.lineName}にて${leg.boardAt}より${leg.alightAt}まで（約${leg.durationMinutes}分）進むのじゃ。`;
 
   const shortSpeech = isFirst
-    ? `ステップ1。一番近い${leg.alightAt}へ徒歩約${leg.durationMinutes}分。料金目安は約${Number(
+    ? `まずは一番近い${leg.alightAt}へ徒歩約${leg.durationMinutes}分じゃ。料金目安は約${Number(
         route.fareYen || 0
-      ).toLocaleString()}円です。着いたら教えてください。`
-    : `ステップ${stepIndex + 1}。${leg.lineName}で${leg.alightAt}まで約${leg.durationMinutes}分。料金目安は約${Number(
+      ).toLocaleString()}円。着いたら知らせるがよい。`
+    : `次は${leg.lineName}で${leg.alightAt}まで約${leg.durationMinutes}分じゃ。料金目安は約${Number(
         route.fareYen || 0
-      ).toLocaleString()}円です。`;
+      ).toLocaleString()}円であるぞ。`;
 
   const bubbleMsg = isFirst
-    ? `まずは「${leg.alightAt}」へ（目安 ${fareFormatted}）♪`
-    : `次は「${leg.alightAt}」まで（目安 ${fareFormatted}）♪`;
+    ? `まずは「${leg.alightAt}」へ進むのじゃ（目安 ${fareFormatted}）。`
+    : `次は「${leg.alightAt}」まで向かうのじゃ（目安 ${fareFormatted}）。`;
 
   if ($("aiReplyLead")) $("aiReplyLead").textContent = displayLead;
   if ($("aiReplyHighlights")) {
@@ -1496,7 +1524,7 @@ function presentStep(stepIndex, shouldSpeakNow) {
         <p><span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-900 font-bold text-[11px] mr-1.5">行く・乗る</span>${leg.boardAt}</p>
         <p><span class="px-1.5 py-0.5 rounded bg-sky-100 text-sky-900 font-bold text-[11px] mr-1.5">ここまで</span>${leg.alightAt}</p>
         ${leg.note ? `<p class="text-xs text-slate-600">💡 ${leg.note}</p>` : ""}
-        <p class="text-xs font-bold text-indigo-700 pt-1">🗣️ 着いたら「着いたよ」、変えたい時は「〇〇に変えて」や「バスに変えて」と話しかけるがよい！</p>
+        <p class="text-xs font-bold text-indigo-700 pt-1">🗣️ 着いたら「着いたぞ」、変えたい時は「〇〇に変えて」や「バスに変えて」と告げるがよい。</p>
       </div>
     `;
   }
@@ -1521,8 +1549,8 @@ function setListening(active) {
 
   if (active) {
     const promptBubble = stepNavActive
-      ? "着いたら「着いたよ」、変更なら「〇〇に変えて」と言うのじゃ♪"
-      : "何でも話しかけるがよい♪";
+      ? "着いたら「着いたぞ」、変更なら「〇〇に変えて」と申すがよい。"
+      : "うむ、遠慮なく話しかけるがよい。";
     setCharacterState("listening", promptBubble);
     if ($("voiceBox")) $("voiceBox").classList.remove("hidden");
     if ($("voiceStatus")) $("voiceStatus").textContent = "🎙️ 話しかけてください...";
@@ -1540,7 +1568,7 @@ function startVoice() {
     if ($("voiceText")) $("voiceText").textContent = "Chrome や Safari をご利用ください。";
     setCharacterState(
       "error",
-      "すまぬ、このブラウザでは音声認識が使えぬようじゃ。"
+      "すまぬ、この器では音声の聞き取りがかなわぬようじゃ。"
     );
     return;
   }
@@ -1570,7 +1598,7 @@ function startVoice() {
     if ($("voiceStatus")) {
       $("voiceStatus").textContent = "聞き取れませんでした。もう一度話しかけてください。";
     }
-    setCharacterState("error", "うまく聞き取れなんだ。もう一度話しかけるがよい。");
+    setCharacterState("error", "ふむ、少し聞き取りづらかったようじゃ。もう一度申すがよい。");
   };
   recognition.onend = async () => {
     setListening(false);
@@ -1603,9 +1631,9 @@ function startVoice() {
     const helpMode = isStepHelpRequest(spoken);
 
     if (changingMidway) {
-      setCharacterState("thinking", "心得た♪ 条件を変えて調べ直すぞ！");
+      setCharacterState("thinking", "うむ、心得たぞ。条件を変えて調べ直そう。");
     } else {
-      setCharacterState("thinking", `「${spoken}」じゃな。駅と料金を調べるぞ♪`);
+      setCharacterState("thinking", `うむ、「${spoken}」じゃな。駅と料金を調べておるぞ。`);
     }
 
     if (p.to && $("destination")) $("destination").value = p.to;
@@ -1640,7 +1668,7 @@ function renderAgentReply(origin, destination, preference, shouldAutoSpeak) {
 
   if (!best) {
     stepNavActive = false;
-    const msg = "ルートが見つからなかったようじゃ。別の場所を教えるがよい。";
+    const msg = "ふむ、適当な道筋が見つからぬようじゃ。別の場所を告げるがよい。";
     if ($("aiReplyLead")) $("aiReplyLead").textContent = msg;
     if ($("aiReplyHighlights")) $("aiReplyHighlights").innerHTML = "";
     speechScript = msg;
@@ -1758,7 +1786,7 @@ if ($("searchForm")) {
 
     setCharacterState(
       "thinking",
-      `一番近い駅と料金目安を確認して、${destination || "目的地"}までを調べておるぞ♪`
+      `一番近い駅と料金目安を見極め、${destination || "目的地"}までの道筋を調べておるぞ。`
     );
     if ($("emptyState")) $("emptyState").classList.add("hidden");
     if ($("errorState")) $("errorState").classList.add("hidden");
@@ -1808,9 +1836,9 @@ if ($("searchForm")) {
         $("errorState").textContent = "エラー: " + err.message;
         $("errorState").classList.remove("hidden");
       }
-      setCharacterState("error", "エラーが起きたようじゃ。もう一度試すがよい。");
+      setCharacterState("error", "ふむ、少し支障が生じたようじゃ。もう一度試すがよい。");
       if (handsFreeEnabled && currentMode === "voice") {
-        sayShortPhrase("エラーが起きました。もう一度話しかけてください。", true);
+        sayShortPhrase("少し支障が生じたようじゃ。もう一度話しかけるがよい。", true);
       }
     } finally {
       if ($("submitBtn")) $("submitBtn").disabled = false;
