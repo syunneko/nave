@@ -27,6 +27,8 @@ let bestId = "";
 let selectedId = "";
 let originCoords = null;
 let cachedNearbyStops = null;
+let pendingMapTarget = null; // { kind: "station" | "bus_stop", stop, originLatLng }
+let leafletMapInstance = null;
 let speechScript = "";
 let lastSpokenPhrase = "";
 let isSpeaking = false;
@@ -1253,6 +1255,260 @@ async function fetchNearbyStops(lat, lng, radiusMeters = 1200) {
   }
 }
 
+async function ensureLeafletLoaded() {
+  if (window.L && typeof window.L.map === "function") {
+    return window.L;
+  }
+
+  if (!document.querySelector('link[data-leaflet="1"]')) {
+    const link = document.createElement("link");
+    link.rel = "stylesheet";
+    link.href = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css";
+    link.dataset.leaflet = "1";
+    document.head.appendChild(link);
+  }
+
+  if (!document.querySelector('script[data-leaflet="1"]')) {
+    await new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.js";
+      script.async = true;
+      script.dataset.leaflet = "1";
+      script.onload = () => resolve();
+      script.onerror = () => reject(new Error("Leaflet読み込み失敗"));
+      document.body.appendChild(script);
+    });
+  }
+
+  return window.L;
+}
+
+async function renderRouteMapBox(target) {
+  if (!target || !target.stop) return;
+
+  if ($("emptyState")) $("emptyState").classList.add("hidden");
+  if ($("errorState")) $("errorState").classList.add("hidden");
+  if ($("resultContainer")) $("resultContainer").classList.remove("hidden");
+
+  const stop = target.stop;
+  const hasOrigin = Array.isArray(target.originLatLng) && target.originLatLng.length === 2;
+  const hasDest = typeof stop.lat === "number" && typeof stop.lng === "number";
+
+  const leadText = `うむ、一番近い${stop.name}までのルート地図を表示したぞ。徒歩約${stop.walkMinutes}分（約${stop.distanceMeters}m）じゃ。`;
+  if ($("aiReplyLead")) $("aiReplyLead").textContent = leadText;
+  speechScript = `一番近い${stop.name}までの地図を出したぞ。徒歩約${stop.walkMinutes}分じゃ。`;
+  setCharacterState("happy", `${stop.name}までの地図じゃ。気をつけて向かうがよい。`);
+
+  if ($("aiReplyHighlights")) {
+    $("aiReplyHighlights").innerHTML = `
+      <div class="bg-white border-2 border-sky-200 rounded-2xl p-3 space-y-2.5">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <span class="font-extrabold text-slate-900 text-xs sm:text-sm">
+            🗺️ ${target.kind === "bus_stop" ? "🚌" : "🚉"} ${stop.name} までのルート地図
+          </span>
+          <span class="text-xs font-extrabold text-sky-700">
+            徒歩約${stop.walkMinutes}分（${stop.distanceMeters}m）
+          </span>
+        </div>
+        <div id="routeMapCanvas" class="w-full h-64 rounded-xl border border-slate-200 bg-slate-100 overflow-hidden"></div>
+        <p id="routeMapCaption" class="text-[11px] text-slate-600">
+          ${
+            hasOrigin && hasDest
+              ? "現在地と目的地の直線ルートを表示しています。実際の道路・歩道は地図を拡大してご確認ください。"
+              : "位置座標が取得できなかったため、周辺エリアの地図を表示しています。"
+          }
+        </p>
+      </div>
+    `;
+  }
+
+  try {
+    const L = await ensureLeafletLoaded();
+    const mapEl = $("routeMapCanvas");
+    if (!mapEl || !L) return;
+
+    if (leafletMapInstance) {
+      leafletMapInstance.remove();
+      leafletMapInstance = null;
+    }
+
+    const fallbackCenter = hasOrigin
+      ? target.originLatLng
+      : hasDest
+      ? [stop.lat, stop.lng]
+      : [33.5902, 130.4017];
+
+    const map = L.map(mapEl).setView(fallbackCenter, 16);
+    leafletMapInstance = map;
+
+    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      attribution: "&copy; OpenStreetMap contributors",
+      maxZoom: 19,
+    }).addTo(map);
+
+    if (hasOrigin) {
+      L.circleMarker(target.originLatLng, {
+        radius: 8,
+        color: "#0284c7",
+        fillColor: "#38bdf8",
+        fillOpacity: 0.9,
+        weight: 2,
+      })
+        .addTo(map)
+        .bindPopup("📍 現在地");
+    }
+
+    if (hasDest) {
+      L.marker([stop.lat, stop.lng])
+        .addTo(map)
+        .bindPopup(`${target.kind === "bus_stop" ? "🚌" : "🚉"} ${stop.name}`);
+    }
+
+    if (hasOrigin && hasDest) {
+      const line = L.polyline([target.originLatLng, [stop.lat, stop.lng]], {
+        color: "#4f46e5",
+        weight: 4,
+        dashArray: "6, 8",
+      }).addTo(map);
+      map.fitBounds(line.getBounds(), { padding: [28, 28] });
+    }
+
+    setTimeout(() => map.invalidateSize(), 150);
+  } catch {
+    if ($("routeMapCaption")) {
+      $("routeMapCaption").textContent =
+        "地図ライブラリの読み込みに失敗しました。電波状況をご確認ください。";
+    }
+  }
+
+  if (currentMode === "voice") {
+    sayShortPhrase(speechScript, handsFreeEnabled);
+  }
+}
+
+window.confirmShowPendingMap = async (shouldShow) => {
+  const target = pendingMapTarget;
+  pendingMapTarget = null;
+
+  if (!shouldShow) {
+    const msg = "うむ、地図は出さぬことにしたぞ。他に知りたいことがあれば申すがよい。";
+    if ($("aiReplyHighlights")) $("aiReplyHighlights").innerHTML = "";
+    speechScript = msg;
+    setCharacterState("idle", msg);
+    if (currentMode === "voice") {
+      sayShortPhrase(msg, handsFreeEnabled);
+    }
+    return;
+  }
+
+  if (!target) return;
+  await renderRouteMapBox(target);
+};
+
+function isGoingToNearbyStationOrBus(text) {
+  const s = text.trim();
+  const asksGo = /(行きたい|いってみたい|向かいたい|行く|いこう|たどり着きたい|着きたい|案内)/.test(s);
+  const asksStation = /(駅)/.test(s);
+  const asksBus = /(バス停|停留所|バス)/.test(s);
+  const asksNearby = /(近く|ちかく|最寄り|もより|一番近い|いちばん近い|周辺|付近)/.test(s);
+
+  return (asksGo && (asksStation || asksBus)) || (asksNearby && asksGo && (asksStation || asksBus));
+}
+
+function isMapConfirmationReply(text) {
+  if (!pendingMapTarget) return null;
+  const s = text.trim();
+  if (/^(はい|うん|ええ|おねがい|お願い|出して|だして|見たい|みたい|表示して|ひょうじして|地図|ちず|OK|おっけい)$/i.test(s) || /(地図を出して|地図を見せて|地図を表示|見たいぞ|出してくれ)/.test(s)) {
+    return true;
+  }
+  if (/^(いいえ|いや|いらない|不要|だめ|やめとく|やめる|結構|けっこう)/.test(s) || /(いらない|不要|出さなくていい|見せなくていい)/.test(s)) {
+    return false;
+  }
+  return null;
+}
+
+async function handleNearbyDestinationRequest(spokenText) {
+  if (!canUseService()) {
+    showSubscriptionPaywall(true);
+    return;
+  }
+
+  const wantsBus = /(バス停|停留所|バス)/.test(spokenText) && !/(駅)/.test(spokenText);
+  const targetKind = wantsBus ? "bus_stop" : "station";
+
+  setCharacterState(
+    "thinking",
+    `うむ、一番近い${wantsBus ? "バス停" : "駅"}を探しておるぞ。`
+  );
+
+  if (!originCoords) {
+    await fetchGpsOrigin();
+  }
+
+  let nearbyData = { currentTimeJst: "", stations: [], busStops: [] };
+  if (originCoords) {
+    nearbyData = await fetchNearbyStops(originCoords[0], originCoords[1], 1500);
+  }
+
+  recordServiceUsage(undefined);
+
+  const chosenStop =
+    targetKind === "bus_stop"
+      ? nearbyData?.busStops?.[0] || nearbyData?.stations?.[0] || null
+      : nearbyData?.stations?.[0] || nearbyData?.busStops?.[0] || null;
+
+  if (!chosenStop) {
+    const msg = "ふむ、近くに駅やバス停が見当たらぬようじゃ。別の場所からも探せるぞ。";
+    if ($("emptyState")) $("emptyState").classList.add("hidden");
+    if ($("resultContainer")) $("resultContainer").classList.remove("hidden");
+    if ($("userQueryBubble")) $("userQueryBubble").textContent = `「${spokenText}」`;
+    if ($("aiReplyLead")) $("aiReplyLead").textContent = msg;
+    speechScript = msg;
+    setCharacterState("error", msg);
+    if (currentMode === "voice") sayShortPhrase(msg, handsFreeEnabled);
+    return;
+  }
+
+  pendingMapTarget = {
+    kind: targetKind,
+    stop: chosenStop,
+    originLatLng: originCoords ? [...originCoords] : null,
+  };
+
+  const askDisplay = `一番近い${chosenStop.name}までは徒歩約${chosenStop.walkMinutes}分（約${chosenStop.distanceMeters}m）じゃ。このルート地図を表示するか？`;
+  const askSpeech = `一番近い${chosenStop.name}までは徒歩約${chosenStop.walkMinutes}分じゃ。地図を表示するか？`;
+
+  if ($("emptyState")) $("emptyState").classList.add("hidden");
+  if ($("errorState")) $("errorState").classList.add("hidden");
+  if ($("resultContainer")) $("resultContainer").classList.remove("hidden");
+  if ($("userQueryBubble")) $("userQueryBubble").textContent = `「${spokenText}」`;
+  if ($("aiReplyLead")) $("aiReplyLead").textContent = askDisplay;
+
+  if ($("aiReplyHighlights")) {
+    $("aiReplyHighlights").innerHTML = `
+      <div class="bg-indigo-50/90 border-2 border-indigo-200 rounded-2xl p-3.5 space-y-2.5">
+        <p class="text-xs sm:text-sm font-extrabold text-indigo-950">
+          🗺️ ${chosenStop.name}（徒歩約${chosenStop.walkMinutes}分・${chosenStop.distanceMeters}m）までのルート地図を出しますか？
+        </p>
+        <div class="flex flex-wrap gap-2">
+          <button type="button" onclick="window.confirmShowPendingMap(true)" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold text-xs transition cursor-pointer">
+            🗺️ 地図を表示する
+          </button>
+          <button type="button" onclick="window.confirmShowPendingMap(false)" class="px-3.5 py-2 rounded-xl bg-white hover:bg-slate-100 text-slate-700 font-bold text-xs border border-slate-300 transition cursor-pointer">
+            今は不要
+          </button>
+        </div>
+      </div>
+    `;
+  }
+
+  speechScript = askSpeech;
+  setCharacterState("idle", `${chosenStop.name}までの地図を出すか？`);
+  if (currentMode === "voice") {
+    sayShortPhrase(askSpeech, true);
+  }
+}
+
 function renderNearbyStopsBox(spokenText, reply, nearbyData, destText) {
   const nearestStation = nearbyData?.stations?.[0] || null;
   const nearestBus = nearbyData?.busStops?.[0] || null;
@@ -1418,6 +1674,7 @@ function isNearbyOrInfoQuestion(text) {
 
 function isTransitIntent(text) {
   const s = text.trim();
+  if (isGoingToNearbyStationOrBus(s)) return false;
   if (isNearbyOrInfoQuestion(s)) return false;
   if (stepNavActive && isArrivalReport(s)) return true;
   if (stepNavActive && isRouteChangeRequest(s)) return true;
@@ -1451,6 +1708,18 @@ async function handleCasualConversation(spokenText) {
   }
   if (/(ナビロボ|ロボット)(?:に変えて|にして)/.test(spokenText)) {
     window.switchCharacter("robo", true);
+    return;
+  }
+
+  const mapConfirm = isMapConfirmationReply(spokenText);
+  if (mapConfirm !== null) {
+    if ($("userQueryBubble")) $("userQueryBubble").textContent = `「${spokenText}」`;
+    await window.confirmShowPendingMap(mapConfirm);
+    return;
+  }
+
+  if (isGoingToNearbyStationOrBus(spokenText)) {
+    await handleNearbyDestinationRequest(spokenText);
     return;
   }
 
@@ -1746,7 +2015,9 @@ function setListening(active) {
   }
 
   if (active) {
-    const promptBubble = stepNavActive
+    const promptBubble = pendingMapTarget
+      ? "地図を出すなら「はい」、いらぬなら「いいえ」と申すがよい。"
+      : stepNavActive
       ? "着いたら「着いたぞ」、変更なら「〇〇に変えて」と申すがよい。"
       : "うむ、遠慮なく話しかけるがよい。";
     setCharacterState("listening", promptBubble);
@@ -1814,6 +2085,18 @@ function startVoice() {
     setListening(false);
     const spoken = (finalStr || ($("voiceText") ? $("voiceText").textContent : "")).trim();
     if (!spoken) return;
+
+    const mapConfirm = isMapConfirmationReply(spoken);
+    if (mapConfirm !== null) {
+      if ($("userQueryBubble")) $("userQueryBubble").textContent = `「${spoken}」`;
+      await window.confirmShowPendingMap(mapConfirm);
+      return;
+    }
+
+    if (isGoingToNearbyStationOrBus(spoken)) {
+      await handleNearbyDestinationRequest(spoken);
+      return;
+    }
 
     if (stepNavActive && isArrivalReport(spoken)) {
       if ($("userQueryBubble")) $("userQueryBubble").textContent = `「${spoken}」`;
