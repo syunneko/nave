@@ -524,10 +524,15 @@ function renderSmoothSpriteFrame(containerEl, currFrameItem, nowMs, stateKey) {
     stateKey === "speaking"
       ? 1 + Math.sin(nowMs * 0.014) * 0.016
       : 1 + Math.sin(phase) * 0.01;
+
+  const listeningOffsetY =
+    currentCharId === "koi" && stateKey === "listening" ? -6 : 0;
+
   const bobY =
     stateKey === "thinking"
       ? Math.sin(nowMs * 0.006) * 2.5
-      : Math.sin(phase) * 2.0;
+      : Math.sin(phase) * 2.0 + listeningOffsetY;
+
   const tiltRad =
     stateKey === "thinking"
       ? Math.sin(nowMs * 0.005) * 0.03
@@ -1218,7 +1223,8 @@ function isNearbyOrInfoQuestion(text) {
     /(どこ|どれ|何駅|なにえき|何番|教えて|おしえて|ある？|ありますか|知りたい|乗れる|行ける|行きたい)/.test(
       s
     );
-  const asksPriceOnly = /(いくら|料金|運賃|値段|金額)/.test(s) && !/(まで|へ行く|に行く|ルート|経路)/.test(s);
+  const asksPriceOnly =
+    /(いくら|料金|運賃|値段|金額)/.test(s) && !/(まで|へ行く|に行く|ルート|経路)/.test(s);
 
   return (
     asksPriceOnly ||
@@ -1266,7 +1272,6 @@ async function handleCasualConversation(spokenText) {
     return;
   }
 
-  // 経路案内以外の別の話題に移ったときは古い経路状態をリセット
   clearRouteState();
 
   const currentOriginBefore = $("origin") ? $("origin").value.trim() : "";
@@ -1324,9 +1329,10 @@ async function handleCasualConversation(spokenText) {
     const reply = toElderSpeechStyle(data.reply || "うむ、話しかけてくれて嬉しいぞ。");
 
     const st = nearbyData?.stations?.[0];
-    const spokenSummary = isNearbyQuery && st
-      ? `うむ、一番近い駅は${st.name}で、徒歩約${st.walkMinutes}分じゃ。`
-      : reply;
+    const spokenSummary =
+      isNearbyQuery && st
+        ? `うむ、一番近い駅は${st.name}で、徒歩約${st.walkMinutes}分じゃ。`
+        : reply;
 
     chatHistory.push({ role: "user", text: spokenText });
     chatHistory.push({ role: "assistant", text: reply });
