@@ -90,7 +90,7 @@ const CHARACTER_PROFILES = {
     cols: 8,
     rows: 6,
     insetRatio: 0.065,
-    topRatio: -0.06,
+    topRatio: -0.07,
     bottomRatio: 0.11,
     sources: [
       "./koiai_4.jpg",
