@@ -175,6 +175,9 @@ function getApiHeaders() {
   return headers;
 }
 
+window.getApiHeaders = getApiHeaders;
+window.isProSubscriber = () => isProSubscriber;
+
 function canUseService() {
   if (isProSubscriber) return true;
   return freeUsageCount < FREE_PLAN_LIMIT;
@@ -193,6 +196,63 @@ function recordServiceUsage(serverRemaining) {
   localStorage.setItem(STORAGE_KEY_USAGE_COUNT, String(freeUsageCount));
   updateSubscriptionUI();
 }
+
+function setSubscriptionActive(sessionId, active) {
+  if (sessionId) {
+    localStorage.setItem(STORAGE_KEY_SUB_SESSION, sessionId);
+  }
+  isProSubscriber = Boolean(active);
+  localStorage.setItem(STORAGE_KEY_SUB_ACTIVE, isProSubscriber ? "true" : "false");
+  updateSubscriptionUI();
+}
+
+async function verifyAndApplyCheckoutSession(sessionId) {
+  if (!sessionId) return false;
+  try {
+    const res = await fetch(
+      `/api/verify-checkout-session?session_id=${encodeURIComponent(sessionId)}`,
+      { headers: getApiHeaders() }
+    );
+    if (!res.ok) return false;
+    const data = await res.json();
+    if (data && data.active) {
+      setSubscriptionActive(sessionId, true);
+      const modal = $("subPaywallModal");
+      if (modal) modal.classList.add("hidden");
+      const welcomeMsg =
+        "月額500円プランの登録が確認できたのじゃ！これで回数制限なく案内できるぞ。";
+      setCharacterState("happy", welcomeMsg);
+      return true;
+    }
+  } catch (err) {
+    console.error("Failed to verify checkout session:", err);
+  }
+  return false;
+}
+
+async function startSubscriptionCheckout() {
+  try {
+    const res = await fetch("/api/create-checkout-session", {
+      method: "POST",
+      headers: getApiHeaders(),
+      body: JSON.stringify({ clientId, characterId: currentCharId }),
+    });
+    const data = await res.json();
+    if (res.ok && data.url) {
+      if (data.sessionId) {
+        localStorage.setItem(STORAGE_KEY_SUB_SESSION, data.sessionId);
+      }
+      window.location.href = data.url;
+      return;
+    }
+    alert(data.message || "決済ページを開けませんでした。設定を確認してください。");
+  } catch (err) {
+    console.error("Checkout start error:", err);
+    alert("決済手続きの開始中にエラーが発生しました。");
+  }
+}
+
+window.startSubscriptionCheckout = startSubscriptionCheckout;
 
 function ensureSubscriptionModal() {
   if ($("subPaywallModal")) return $("subPaywallModal");
@@ -514,6 +574,8 @@ function modeIconLabel(mode) {
       return "🚇 地下鉄";
     case "train":
       return "🚆 電車・JR";
+    case "shinkansen":
+      return "🚄 新幹線";
     case "bus":
       return "🚌 バス";
     case "walk":
@@ -558,6 +620,11 @@ function renderRouteStepPanel() {
         .join(" / ")
     : "";
 
+  const ioLine =
+    step.boarding || step.alighting
+      ? `乗車: ${step.boarding || "-"} ／ 下車: ${step.alighting || "-"}`
+      : "";
+
   panel.innerHTML = `
     <div class="flex items-center justify-between gap-2">
       <span class="font-extrabold text-indigo-950">
@@ -570,8 +637,10 @@ function renderRouteStepPanel() {
     </div>
     ${metaLine ? `<p class="text-[11px] font-bold text-indigo-800">${metaLine}</p>` : ""}
     <div class="bg-white/90 rounded-xl p-2.5 border border-indigo-100 space-y-1">
-      <p class="font-extrabold text-slate-900">${step.title}</p>
+      <p class="font-extrabold text-slate-900">${step.lineName || step.title}</p>
+      ${ioLine ? `<p class="text-[11px] font-bold text-slate-600">${ioLine}</p>` : ""}
       <p class="text-xs text-slate-700 leading-relaxed">${step.detail}</p>
+      ${step.fareText ? `<p class="text-[11px] font-bold text-amber-800">💡 運賃目安 ${step.fareText}</p>` : ""}
     </div>
     <div class="flex items-center gap-2">
       <button id="prevRouteStepBtn" type="button" ${
@@ -588,10 +657,12 @@ function renderRouteStepPanel() {
     </div>
   `;
 
-  $("prevRouteStepBtn").onclick = () => window.prevRouteStep();
-  $("repeatRouteStepBtn").onclick = () => window.speakCurrentRouteStep();
-  $("nextRouteStepBtn").onclick = () => window.nextRouteStep();
-  $("clearRouteStepsBtn").onclick = () => window.clearRouteSteps();
+  if ($("prevRouteStepBtn")) $("prevRouteStepBtn").onclick = () => window.prevRouteStep();
+  if ($("repeatRouteStepBtn"))
+    $("repeatRouteStepBtn").onclick = () => window.speakCurrentRouteStep();
+  if ($("nextRouteStepBtn")) $("nextRouteStepBtn").onclick = () => window.nextRouteStep();
+  if ($("clearRouteStepsBtn"))
+    $("clearRouteStepsBtn").onclick = () => window.clearRouteSteps();
 }
 
 window.speakCurrentRouteStep = () => {
@@ -599,9 +670,9 @@ window.speakCurrentRouteStep = () => {
   const step = activeRouteSteps[activeRouteIndex] || activeRouteSteps[0];
   const spoken =
     step.speech ||
-    `ステップ${activeRouteIndex + 1}、${step.title}。${step.detail}`;
+    `ステップ${activeRouteIndex + 1}、${step.lineName || step.title}。${step.detail}`;
   speechScript = spoken;
-  setCharacterState("speaking", `${step.title}：${step.detail}`);
+  setCharacterState("speaking", `${step.lineName || step.title}：${step.detail}`);
   sayShortPhrase(spoken, false);
 };
 
@@ -629,10 +700,11 @@ window.setRouteSteps = (routePlanOrSteps, autoSpeak = true) => {
 
   renderRouteStepPanel();
   const first = activeRouteSteps[0];
-  const bubble = `【ステップ1/${activeRouteSteps.length}】${first.title}：${first.detail}`;
+  const label = first.lineName || first.title;
+  const bubble = `【ステップ1/${activeRouteSteps.length}】${label}：${first.detail}`;
   setCharacterState("speaking", bubble);
   if (autoSpeak && currentMode === "voice") {
-    sayShortPhrase(first.speech || `${first.title}。${first.detail}`, false);
+    sayShortPhrase(first.speech || `${label}。${first.detail}`, false);
   }
 };
 
@@ -642,10 +714,11 @@ window.nextRouteStep = () => {
     activeRouteIndex += 1;
     renderRouteStepPanel();
     const step = activeRouteSteps[activeRouteIndex];
-    const bubble = `【ステップ${activeRouteIndex + 1}/${activeRouteSteps.length}】${step.title}：${step.detail}`;
+    const label = step.lineName || step.title;
+    const bubble = `【ステップ${activeRouteIndex + 1}/${activeRouteSteps.length}】${label}：${step.detail}`;
     setCharacterState("speaking", bubble);
     if (currentMode === "voice") {
-      sayShortPhrase(step.speech || `${step.title}。${step.detail}`, false);
+      sayShortPhrase(step.speech || `${label}。${step.detail}`, false);
     }
   } else {
     const dest = activeRouteMeta?.destination || "目的地";
@@ -662,10 +735,11 @@ window.prevRouteStep = () => {
   activeRouteIndex -= 1;
   renderRouteStepPanel();
   const step = activeRouteSteps[activeRouteIndex];
-  const bubble = `【ステップ${activeRouteIndex + 1}/${activeRouteSteps.length}】${step.title}：${step.detail}`;
+  const label = step.lineName || step.title;
+  const bubble = `【ステップ${activeRouteIndex + 1}/${activeRouteSteps.length}】${label}：${step.detail}`;
   setCharacterState("speaking", bubble);
   if (currentMode === "voice") {
-    sayShortPhrase(step.speech || `${step.title}。${step.detail}`, false);
+    sayShortPhrase(step.speech || `${label}。${step.detail}`, false);
   }
 };
 
@@ -681,7 +755,12 @@ window.clearRouteSteps = () => {
 };
 
 window.handleServerRoutePlan = (data) => {
-  if (data && data.routePlan && Array.isArray(data.routePlan.steps) && data.routePlan.steps.length) {
+  if (
+    data &&
+    data.routePlan &&
+    Array.isArray(data.routePlan.steps) &&
+    data.routePlan.steps.length
+  ) {
     window.setRouteSteps(data.routePlan, true);
     return true;
   }
@@ -1097,3 +1176,24 @@ function setCharacterState(state, bubbleText) {
     $("charBubble").textContent = bubbleText;
   }
 }
+
+window.addEventListener("DOMContentLoaded", async () => {
+  updateSubscriptionUI();
+  resolveCharSpriteImage(currentCharId);
+
+  const params = new URLSearchParams(window.location.search);
+  const urlSessionId =
+    params.get("session_id") || params.get("checkout_session_id");
+  const savedSessionId = localStorage.getItem(STORAGE_KEY_SUB_SESSION);
+
+  if (urlSessionId) {
+    await verifyAndApplyCheckoutSession(urlSessionId);
+    params.delete("session_id");
+    params.delete("checkout_session_id");
+    const cleanQuery = params.toString();
+    const cleanUrl = `${window.location.pathname}${cleanQuery ? `?${cleanQuery}` : ""}`;
+    window.history.replaceState({}, "", cleanUrl);
+  } else if (savedSessionId) {
+    await verifyAndApplyCheckoutSession(savedSessionId);
+  }
+});

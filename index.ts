@@ -2,6 +2,7 @@ import express, { Request, Response } from "express";
 import cors from "cors";
 import dotenv from "dotenv";
 import path from "path";
+import Stripe from "stripe";
 import { GoogleGenAI } from "@google/genai";
 
 dotenv.config();
@@ -13,9 +14,18 @@ app.use(cors());
 app.use(express.json({ limit: "2mb" }));
 app.use(express.static(path.join(process.cwd(), "public")));
 
-const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || "";
-const ai = apiKey ? new GoogleGenAI({ apiKey }) : null;
+const geminiApiKey =
+  process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || "";
+const ai = geminiApiKey ? new GoogleGenAI({ apiKey: geminiApiKey }) : null;
 const MODEL_NAME = process.env.GEMINI_MODEL || "gemini-2.5-flash";
+
+const stripeSecretKey = process.env.STRIPE_SECRET_KEY || "";
+const stripe = stripeSecretKey
+  ? new Stripe(stripeSecretKey, {
+      apiVersion: "2025-02-24.acacia" as Stripe.LatestApiVersion,
+    })
+  : null;
+const STRIPE_PRICE_ID = process.env.STRIPE_PRICE_ID || "";
 
 const FREE_PLAN_LIMIT = 5;
 const usageStore = new Map<string, number>();
@@ -23,7 +33,14 @@ const usageStore = new Map<string, number>();
 export interface RouteStep {
   stepNumber: number;
   title: string;
-  mode: "subway" | "train" | "shinkansen" | "bus" | "walk" | "ferry" | "other";
+  mode:
+    | "subway"
+    | "train"
+    | "shinkansen"
+    | "bus"
+    | "walk"
+    | "ferry"
+    | "other";
   lineName: string;
   boarding: string;
   alighting: string;
@@ -60,9 +77,45 @@ function getClientId(req: Request): string {
   return `ip_${ip}`;
 }
 
-function isProRequest(req: Request): boolean {
-  const sessionId = String(req.header("x-checkout-session-id") || "").trim();
-  return Boolean(sessionId && sessionId.startsWith("cs_"));
+function getCheckoutSessionId(req: Request): string {
+  const headerSession = String(
+    req.header("x-checkout-session-id") || ""
+  ).trim();
+  if (headerSession) return headerSession;
+  const querySession = String(req.query.session_id || "").trim();
+  return querySession;
+}
+
+async function verifyStripeSessionActive(sessionId: string): Promise<boolean> {
+  const trimmed = sessionId.trim();
+  if (!trimmed) return false;
+
+  if (!stripe) {
+    return trimmed.startsWith("cs_");
+  }
+
+  try {
+    const session = await stripe.checkout.sessions.retrieve(trimmed, {
+      expand: ["subscription"],
+    });
+
+    const isCompleted =
+      session.status === "complete" || session.payment_status === "paid";
+    if (!isCompleted) return false;
+
+    if (session.mode === "subscription" && session.subscription) {
+      const sub =
+        typeof session.subscription === "string"
+          ? await stripe.subscriptions.retrieve(session.subscription)
+          : session.subscription;
+      return sub.status === "active" || sub.status === "trialing";
+    }
+
+    return true;
+  } catch (err) {
+    console.error("Stripe session verification failed:", err);
+    return false;
+  }
 }
 
 function checkAndIncrementFreeUsage(clientId: string): {
@@ -102,7 +155,9 @@ function extractJsonObject(raw: string): Record<string, unknown> | null {
   }
 
   try {
-    const parsed: unknown = JSON.parse(candidate.slice(firstBrace, lastBrace + 1));
+    const parsed: unknown = JSON.parse(
+      candidate.slice(firstBrace, lastBrace + 1)
+    );
     if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
       return parsed as Record<string, unknown>;
     }
@@ -386,10 +441,96 @@ async function generateGeneralChat(params: {
   );
 }
 
+app.post(
+  "/api/create-checkout-session",
+  async (req: Request, res: Response) => {
+    try {
+      if (!stripe) {
+        return res.status(500).json({
+          error: "STRIPE_NOT_CONFIGURED",
+          message: "Stripeの秘密鍵（STRIPE_SECRET_KEY）が設定されていません。",
+        });
+      }
+
+      const clientId = getClientId(req);
+      const originHeader = String(req.header("origin") || "").trim();
+      const baseUrl =
+        originHeader ||
+        `${req.protocol}://${req.get("host") || `localhost:${PORT}`}`;
+
+      const lineItems: Stripe.Checkout.SessionCreateParams.LineItem[] =
+        STRIPE_PRICE_ID
+          ? [{ price: STRIPE_PRICE_ID, quantity: 1 }]
+          : [
+              {
+                price_data: {
+                  currency: "jpy",
+                  product_data: {
+                    name: "ナビロボ・コイロボ 月額無制限プラン",
+                    description:
+                      "音声対話・公共交通機関の経路＆運賃案内が無制限になります。",
+                  },
+                  unit_amount: 500,
+                  recurring: { interval: "month" },
+                },
+                quantity: 1,
+              },
+            ];
+
+      const session = await stripe.checkout.sessions.create({
+        mode: "subscription",
+        line_items: lineItems,
+        client_reference_id: clientId,
+        metadata: { clientId },
+        success_url: `${baseUrl}/?session_id={CHECKOUT_SESSION_ID}`,
+        cancel_url: `${baseUrl}/?checkout_canceled=1`,
+      });
+
+      return res.json({ url: session.url, sessionId: session.id });
+    } catch (err) {
+      console.error("/api/create-checkout-session error:", err);
+      return res.status(500).json({
+        error: "CHECKOUT_SESSION_ERROR",
+        message: "決済セッションの作成に失敗しました。",
+      });
+    }
+  }
+);
+
+app.get(
+  "/api/verify-checkout-session",
+  async (req: Request, res: Response) => {
+    try {
+      const sessionId = getCheckoutSessionId(req);
+      if (!sessionId) {
+        return res.status(400).json({
+          active: false,
+          error: "MISSING_SESSION_ID",
+          message: "セッションIDが指定されていません。",
+        });
+      }
+
+      const active = await verifyStripeSessionActive(sessionId);
+      return res.json({
+        active,
+        sessionId,
+      });
+    } catch (err) {
+      console.error("/api/verify-checkout-session error:", err);
+      return res.status(500).json({
+        active: false,
+        error: "VERIFY_ERROR",
+        message: "サブスクリプション状態の確認に失敗しました。",
+      });
+    }
+  }
+);
+
 app.post("/api/chat", async (req: Request, res: Response) => {
   try {
     const clientId = getClientId(req);
-    const pro = isProRequest(req);
+    const sessionId = getCheckoutSessionId(req);
+    const pro = sessionId ? await verifyStripeSessionActive(sessionId) : false;
 
     let remaining = FREE_PLAN_LIMIT;
     if (!pro) {
@@ -490,7 +631,11 @@ app.post("/api/route", async (req: Request, res: Response) => {
 });
 
 app.get("/api/health", (_req: Request, res: Response) => {
-  res.json({ ok: true, model: MODEL_NAME });
+  res.json({
+    ok: true,
+    model: MODEL_NAME,
+    stripeConfigured: Boolean(stripe),
+  });
 });
 
 app.listen(PORT, () => {
