@@ -202,7 +202,10 @@ function setSubscriptionActive(sessionId, active) {
     localStorage.setItem(STORAGE_KEY_SUB_SESSION, sessionId);
   }
   isProSubscriber = Boolean(active);
-  localStorage.setItem(STORAGE_KEY_SUB_ACTIVE, isProSubscriber ? "true" : "false");
+  localStorage.setItem(
+    STORAGE_KEY_SUB_ACTIVE,
+    isProSubscriber ? "true" : "false"
+  );
   updateSubscriptionUI();
 }
 
@@ -245,10 +248,10 @@ async function startSubscriptionCheckout() {
       window.location.href = data.url;
       return;
     }
-    alert(data.message || "決済ページを開けませんでした。設定を確認してください。");
+    alert(data.message || "決済ページの作成に失敗しました。");
   } catch (err) {
     console.error("Checkout start error:", err);
-    alert("決済手続きの開始中にエラーが発生しました。");
+    alert(`決済手続きの開始中にエラーが発生しました: ${err?.message || err}`);
   }
 }
 
@@ -657,10 +660,12 @@ function renderRouteStepPanel() {
     </div>
   `;
 
-  if ($("prevRouteStepBtn")) $("prevRouteStepBtn").onclick = () => window.prevRouteStep();
+  if ($("prevRouteStepBtn"))
+    $("prevRouteStepBtn").onclick = () => window.prevRouteStep();
   if ($("repeatRouteStepBtn"))
     $("repeatRouteStepBtn").onclick = () => window.speakCurrentRouteStep();
-  if ($("nextRouteStepBtn")) $("nextRouteStepBtn").onclick = () => window.nextRouteStep();
+  if ($("nextRouteStepBtn"))
+    $("nextRouteStepBtn").onclick = () => window.nextRouteStep();
   if ($("clearRouteStepsBtn"))
     $("clearRouteStepsBtn").onclick = () => window.clearRouteSteps();
 }
@@ -672,7 +677,10 @@ window.speakCurrentRouteStep = () => {
     step.speech ||
     `ステップ${activeRouteIndex + 1}、${step.lineName || step.title}。${step.detail}`;
   speechScript = spoken;
-  setCharacterState("speaking", `${step.lineName || step.title}：${step.detail}`);
+  setCharacterState(
+    "speaking",
+    `${step.lineName || step.title}：${step.detail}`
+  );
   sayShortPhrase(spoken, false);
 };
 
@@ -1002,13 +1010,17 @@ function resolveCharSpriteImage(charId = currentCharId, onLoaded) {
   const profile = CHARACTER_PROFILES[charId] || CHARACTER_PROFILES.koi;
   const targetId = profile.id;
 
-  loadFirstAvailableCanvas(profile.sources, `${targetId}_main`, (mainCanvas) => {
-    if (currentCharId !== targetId) return;
-    activeMainCanvas = mainCanvas;
-    renderAllStaticPreviews();
-    setCharacterState("idle");
-    if (onLoaded) onLoaded();
-  });
+  loadFirstAvailableCanvas(
+    profile.sources,
+    `${targetId}_main`,
+    (mainCanvas) => {
+      if (currentCharId !== targetId) return;
+      activeMainCanvas = mainCanvas;
+      renderAllStaticPreviews();
+      setCharacterState("idle");
+      if (onLoaded) onLoaded();
+    }
+  );
 }
 
 window.switchCharacter = (charId, announce = true) => {
@@ -1165,7 +1177,9 @@ function setCharacterState(state, bubbleText) {
     if (replyAvatar) replyAvatar.classList.add("char-idle");
     startIdleAnimation();
     if (badge) {
-      badge.textContent = stepActive ? `🧭 ステップ${stepIdx + 1}` : "待機中";
+      badge.textContent = stepActive
+        ? `🧭 ステップ${stepIdx + 1}`
+        : "待機中";
       badge.className = stepActive
         ? "text-[10px] font-bold px-2.5 py-1 rounded-full bg-indigo-100 text-indigo-800"
         : "text-[10px] font-bold px-2.5 py-1 rounded-full bg-sky-100 text-sky-700";

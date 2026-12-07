@@ -19,13 +19,8 @@ const geminiApiKey =
 const ai = geminiApiKey ? new GoogleGenAI({ apiKey: geminiApiKey }) : null;
 const MODEL_NAME = process.env.GEMINI_MODEL || "gemini-2.5-flash";
 
-const stripeSecretKey = process.env.STRIPE_SECRET_KEY || "";
-const stripe = stripeSecretKey
-  ? new Stripe(stripeSecretKey, {
-      apiVersion: "2025-02-24.acacia" as Stripe.LatestApiVersion,
-    })
-  : null;
-const STRIPE_PRICE_ID = process.env.STRIPE_PRICE_ID || "";
+const stripeSecretKey = (process.env.STRIPE_SECRET_KEY || "").trim();
+const stripe = stripeSecretKey ? new Stripe(stripeSecretKey) : null;
 
 const FREE_PLAN_LIMIT = 5;
 const usageStore = new Map<string, number>();
@@ -448,50 +443,68 @@ app.post(
       if (!stripe) {
         return res.status(500).json({
           error: "STRIPE_NOT_CONFIGURED",
-          message: "Stripeの秘密鍵（STRIPE_SECRET_KEY）が設定されていません。",
+          message:
+            "STRIPE_SECRET_KEY が設定されていません。.env またはサーバー環境変数を確認してください。",
         });
       }
 
       const clientId = getClientId(req);
       const originHeader = String(req.header("origin") || "").trim();
-      const baseUrl =
-        originHeader ||
-        `${req.protocol}://${req.get("host") || `localhost:${PORT}`}`;
+      const hostHeader = String(req.get("host") || "").trim();
+      const protocol = String(
+        req.header("x-forwarded-proto") || req.protocol || "http"
+      ).trim();
 
-      const lineItems: Stripe.Checkout.SessionCreateParams.LineItem[] =
-        STRIPE_PRICE_ID
-          ? [{ price: STRIPE_PRICE_ID, quantity: 1 }]
-          : [
-              {
-                price_data: {
-                  currency: "jpy",
-                  product_data: {
-                    name: "ナビロボ・コイロボ 月額無制限プラン",
-                    description:
-                      "音声対話・公共交通機関の経路＆運賃案内が無制限になります。",
-                  },
-                  unit_amount: 500,
-                  recurring: { interval: "month" },
-                },
-                quantity: 1,
-              },
-            ];
+      const rawBaseUrl =
+        (process.env.APP_URL || "").trim() ||
+        originHeader ||
+        (hostHeader
+          ? `${protocol}://${hostHeader}`
+          : `http://localhost:${PORT}`);
+      const baseUrl = rawBaseUrl.replace(/\/+$/, "");
 
       const session = await stripe.checkout.sessions.create({
         mode: "subscription",
-        line_items: lineItems,
+        line_items: [
+          {
+            price_data: {
+              currency: "jpy",
+              product_data: {
+                name: "ナビロボ・コイロボ 月額無制限プラン",
+                description:
+                  "音声対話・公共交通機関の経路＆運賃案内が無制限になります。",
+              },
+              unit_amount: 500,
+              recurring: {
+                interval: "month",
+              },
+            },
+            quantity: 1,
+          },
+        ],
         client_reference_id: clientId,
         metadata: { clientId },
         success_url: `${baseUrl}/?session_id={CHECKOUT_SESSION_ID}`,
         cancel_url: `${baseUrl}/?checkout_canceled=1`,
       });
 
-      return res.json({ url: session.url, sessionId: session.id });
+      if (!session.url) {
+        return res.status(500).json({
+          error: "NO_CHECKOUT_URL",
+          message: "StripeのCheckout URLが取得できませんでした。",
+        });
+      }
+
+      return res.json({
+        url: session.url,
+        sessionId: session.id,
+      });
     } catch (err) {
-      console.error("/api/create-checkout-session error:", err);
+      const errMsg = err instanceof Error ? err.message : String(err);
+      console.error("/api/create-checkout-session error:", errMsg);
       return res.status(500).json({
         error: "CHECKOUT_SESSION_ERROR",
-        message: "決済セッションの作成に失敗しました。",
+        message: `決済ページの作成に失敗しました: ${errMsg}`,
       });
     }
   }
