@@ -29,7 +29,6 @@ let subscriptionState: {
   status: "inactive",
 };
 
-// Stripe Webhook は生ボディ（raw）で受け取るため express.json() より前に登録
 app.post(
   "/api/webhook",
   express.raw({ type: "application/json" }),
