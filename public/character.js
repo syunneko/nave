@@ -87,7 +87,7 @@ const CHARACTER_PROFILES = {
     name: "コイロボ",
     cols: 8,
     rows: 6,
-    insetRatio: 0.015,
+    insetRatio: 0,
     sources: [
       "./koiai_4.jpg",
       "./koiai_4.png",
@@ -608,24 +608,27 @@ function getFrameSourceInfo(frameItem) {
 
   const cols = useInbetween ? profile.inbetweenCols || 4 : profile.cols;
   const rows = useInbetween ? profile.inbetweenRows || 2 : profile.rows;
-  const insetRatio = useInbetween
-    ? profile.inbetweenInsetRatio ?? 0.015
-    : profile.insetRatio || 0;
 
   const safeCol = Math.max(0, Math.min(cols - 1, spec.col));
   const safeRow = Math.max(0, Math.min(rows - 1, spec.row));
 
-  const cellW = Math.floor(sheetCanvas.width / cols);
-  const cellH = Math.floor(sheetCanvas.height / rows);
-  const padX = Math.floor(cellW * insetRatio);
-  const padY = Math.floor(cellH * insetRatio);
+  const cellW = sheetCanvas.width / cols;
+  const cellH = sheetCanvas.height / rows;
+
+  const bleedX = cellW * 0.03;
+  const bleedY = cellH * 0.04;
+
+  const sx = Math.max(0, safeCol * cellW - bleedX);
+  const sy = Math.max(0, safeRow * cellH - bleedY);
+  const ex = Math.min(sheetCanvas.width, (safeCol + 1) * cellW + bleedX);
+  const ey = Math.min(sheetCanvas.height, (safeRow + 1) * cellH + bleedY);
 
   return {
     canvas: sheetCanvas,
-    sx: safeCol * cellW + padX,
-    sy: safeRow * cellH + padY,
-    sw: Math.max(1, cellW - padX * 2),
-    sh: Math.max(1, cellH - padY * 2),
+    sx,
+    sy,
+    sw: Math.max(1, ex - sx),
+    sh: Math.max(1, ey - sy),
   };
 }
 
