@@ -617,7 +617,6 @@ function estimateFarFareYen(destination: string, isFlight: boolean): number {
   if (/名古屋|愛知/.test(destination)) {
     return isFlight ? 14500 : 19000;
   }
-  // 大阪・京都・神戸など関西圏
   return isFlight ? 13800 : 15500;
 }
 
@@ -930,8 +929,14 @@ app.post("/api/chat", async (req, res) => {
     return;
   }
 
+  const asksTransitOrFare =
+    /(駅|バス|バス停|電車|地下鉄|新幹線|飛行機|料金|運賃|いくら|何時|ルート|経路|行き方|近く|最寄り|現在地)/.test(
+      cleanMessage
+    );
+
   let resolvedNearby = nearbyStops;
   if (
+    asksTransitOrFare &&
     (!resolvedNearby ||
       (!resolvedNearby.stations?.length && !resolvedNearby.busStops?.length)) &&
     Array.isArray(originCoords) &&
@@ -967,13 +972,22 @@ app.post("/api/chat", async (req, res) => {
     ? `${nearestBus.name}（徒歩約${nearestBus.walkMinutes}分）`
     : "";
 
-  const priceHintText = destText && isFarDestination(destText)
-    ? `料金目安は新幹線で約${estimateFarFareYen(destText, false).toLocaleString()}円、飛行機で約${estimateFarFareYen(destText, true).toLocaleString()}円前後です。`
-    : "近距離の電車やバスなら数百円前後が目安です。";
+  const priceHintText =
+    destText && isFarDestination(destText)
+      ? `料金目安は新幹線で約${estimateFarFareYen(
+          destText,
+          false
+        ).toLocaleString()}円、飛行機で約${estimateFarFareYen(
+          destText,
+          true
+        ).toLocaleString()}円前後です。`
+      : "近距離の電車やバスなら数百円前後が目安です。";
 
-  const fallbackReply = nearestStation
-    ? `一番近い駅は${nearestStation.name}で徒歩約${nearestStation.walkMinutes}分です。${priceHintText}`
-    : `${priceHintText}目的地と出発地を教えてください。`;
+  const fallbackReply = asksTransitOrFare
+    ? nearestStation
+      ? `一番近い駅は${nearestStation.name}で徒歩約${nearestStation.walkMinutes}分です。${priceHintText}`
+      : `${priceHintText}目的地と出発地を教えてください。`
+    : `「${cleanMessage}」についてじゃな。うむ、他にも聞きたいことがあれば申すがよい。`;
 
   const effectiveApiKey = (process.env.GEMINI_API_KEY || "").trim();
   if (!effectiveApiKey) {
@@ -997,11 +1011,15 @@ app.post("/api/chat", async (req, res) => {
             {
               text: [
                 cleanMessage,
-                `（現在時刻: ${currentTimeLabel}）`,
-                coordsText ? `（測位座標: ${coordsText}）` : "",
-                stationSummary ? `（一番近い駅: ${stationSummary}）` : "",
-                busSummary ? `（一番近いバス停: ${busSummary}）` : "",
-                destText ? `（目的地: ${destText}）` : "",
+                asksTransitOrFare ? `（現在時刻: ${currentTimeLabel}）` : "",
+                asksTransitOrFare && coordsText ? `（測位座標: ${coordsText}）` : "",
+                asksTransitOrFare && stationSummary
+                  ? `（一番近い駅: ${stationSummary}）`
+                  : "",
+                asksTransitOrFare && busSummary
+                  ? `（一番近いバス停: ${busSummary}）`
+                  : "",
+                asksTransitOrFare && destText ? `（目的地: ${destText}）` : "",
               ]
                 .filter(Boolean)
                 .join(" "),
@@ -1011,16 +1029,21 @@ app.post("/api/chat", async (req, res) => {
       ],
       config: {
         systemInstruction: [
-          "あなたは案内ロボット『ナビロボ』です。",
+          "あなたは案内キャラクター『コイロボ』の長老です。",
           "【重要：短文・要点主義】音声で読み上げるため、必ず『1〜2文・合計75文字以内』の短い要点だけで答えてください。",
-          "料金について聞かれた場合や移動の案内では、必ず『料金の目安（約〇〇円）』も簡潔に含めてください。",
+          "ユーザーの直近の発言にまっすぐ答えてください。最初の話題や前の話題を無理に繰り返さないでください。",
+          asksTransitOrFare
+            ? "移動や料金に関わる質問なので、必要な要点と料金の目安（約〇〇円）を簡潔に含めてください。"
+            : "雑談や別の話題なので、駅や路線や運賃の話は出さず、ユーザーの質問や話題そのものに直接答えてください。",
           "長い前置き・カッコ書き・記号（♪・〜）は使わず、要点を句点「。」で区切って伝えてください。",
-          activeRouteSummary ? `現在の案内状況：${activeRouteSummary}` : "",
+          asksTransitOrFare && activeRouteSummary
+            ? `現在の案内状況：${activeRouteSummary}`
+            : "",
         ]
           .filter(Boolean)
           .join("\n"),
         maxOutputTokens: 180,
-        temperature: 0.2,
+        temperature: 0.4,
       },
     });
 
