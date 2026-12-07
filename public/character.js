@@ -54,6 +54,8 @@ const CHARACTER_PROFILES = {
     cols: 8,
     rows: 4,
     insetRatio: 0,
+    topRatio: 0,
+    bottomRatio: 0,
     frames: {
       idle: [
         [0, 0], [1, 0], [2, 0], [3, 0],
@@ -88,6 +90,8 @@ const CHARACTER_PROFILES = {
     cols: 8,
     rows: 6,
     insetRatio: 0.065,
+    topRatio: -0.02,
+    bottomRatio: 0.11,
     sources: [
       "./koiai_4.jpg",
       "./koiai_4.png",
@@ -594,6 +598,8 @@ function normalizeFrameSpec(frameItem) {
       sheet: frameItem.sheet === "inbetween" ? "inbetween" : "main",
       col: Number(frameItem.col || 0),
       row: Number(frameItem.row || 0),
+      topRatio: frameItem.topRatio,
+      bottomRatio: frameItem.bottomRatio,
     };
   }
   return { sheet: "main", col: 0, row: 0 };
@@ -615,23 +621,24 @@ function getFrameSourceInfo(frameItem) {
   const cellW = sheetCanvas.width / cols;
   const cellH = sheetCanvas.height / rows;
 
-  const baseInset = useInbetween
-    ? profile.inbetweenInsetRatio ?? 0.03
-    : profile.insetRatio || 0;
-  const insetX = cellW * Math.max(0.03, baseInset * 0.6);
-  const insetY = cellH * Math.max(0.065, baseInset);
+  const insetX = cellW * 0.03;
+  const topRatio = spec.topRatio ?? profile.topRatio ?? 0;
+  const bottomRatio = spec.bottomRatio ?? profile.bottomRatio ?? 0;
 
-  const sx = safeCol * cellW + insetX;
-  const sy = safeRow * cellH + insetY;
-  const sw = Math.max(1, cellW - insetX * 2);
-  const sh = Math.max(1, cellH - insetY * 2);
+  const topPad = cellH * topRatio;
+  const bottomPad = cellH * bottomRatio;
+
+  const sx = Math.max(0, safeCol * cellW + insetX);
+  const sy = Math.max(0, safeRow * cellH + topPad);
+  const rawBottom = (safeRow + 1) * cellH - bottomPad;
+  const ey = Math.min(sheetCanvas.height, Math.max(sy + 1, rawBottom));
 
   return {
     canvas: sheetCanvas,
     sx,
     sy,
-    sw,
-    sh,
+    sw: Math.max(1, cellW - insetX * 2),
+    sh: Math.max(1, ey - sy),
   };
 }
 
