@@ -173,6 +173,11 @@ const MODE_BADGE = {
     '<span class="px-2 py-0.5 text-xs font-bold rounded bg-slate-100 text-slate-700 border border-slate-200">🚶 徒歩</span>',
 };
 
+function isBusStopQuery(text) {
+  const s = String(text || "").trim();
+  return /(バス停|停留所|路線バス|コミュニティバス|バス)/.test(s) && !/(電車|地下鉄|新幹線|駅)/.test(s);
+}
+
 function getApiHeaders() {
   const headers = {
     "Content-Type": "application/json",
@@ -1234,7 +1239,7 @@ function fetchGpsOrigin() {
   });
 }
 
-async function fetchNearbyStops(lat, lng, radiusMeters = 1200) {
+async function fetchNearbyStops(lat, lng, radiusMeters = 1500) {
   try {
     const res = await fetch("/api/nearby", {
       method: "POST",
@@ -1314,7 +1319,7 @@ async function renderRouteMapBox(target) {
         <p id="routeMapCaption" class="text-[11px] text-slate-600">
           ${
             hasOrigin && hasDest
-              ? "現在地と目的地の直線ルートを表示しています。実際の道路・歩道は地図を拡大してご確認ください。"
+              ? "現在地と目的地のルート線を表示しています。実際の歩道・乗り場は地図を拡大してご確認ください。"
               : "位置座標が取得できなかったため、周辺エリアの地図を表示しています。"
           }
         </p>
@@ -1418,10 +1423,18 @@ function isGoingToNearbyStationOrBus(text) {
 function isMapConfirmationReply(text) {
   if (!pendingMapTarget) return null;
   const s = text.trim();
-  if (/^(はい|うん|ええ|おねがい|お願い|出して|だして|見たい|みたい|表示して|ひょうじして|地図|ちず|OK|おっけい)$/i.test(s) || /(地図を出して|地図を見せて|地図を表示|見たいぞ|出してくれ)/.test(s)) {
+  if (
+    /^(はい|うん|ええ|おねがい|お願い|出して|だして|見たい|みたい|表示して|ひょうじして|地図|ちず|OK|おっけい)$/i.test(
+      s
+    ) ||
+    /(地図を出して|地図を見せて|地図を表示|見たいぞ|出してくれ)/.test(s)
+  ) {
     return true;
   }
-  if (/^(いいえ|いや|いらない|不要|だめ|やめとく|やめる|結構|けっこう)/.test(s) || /(いらない|不要|出さなくていい|見せなくていい)/.test(s)) {
+  if (
+    /^(いいえ|いや|いらない|不要|だめ|やめとく|やめる|結構|けっこう)/.test(s) ||
+    /(いらない|不要|出さなくていい|見せなくていい)/.test(s)
+  ) {
     return false;
   }
   return null;
@@ -1433,7 +1446,7 @@ async function handleNearbyDestinationRequest(spokenText) {
     return;
   }
 
-  const wantsBus = /(バス停|停留所|バス)/.test(spokenText) && !/(駅)/.test(spokenText);
+  const wantsBus = isBusStopQuery(spokenText);
   const targetKind = wantsBus ? "bus_stop" : "station";
 
   setCharacterState(
@@ -1454,15 +1467,18 @@ async function handleNearbyDestinationRequest(spokenText) {
 
   const chosenStop =
     targetKind === "bus_stop"
-      ? nearbyData?.busStops?.[0] || nearbyData?.stations?.[0] || null
-      : nearbyData?.stations?.[0] || nearbyData?.busStops?.[0] || null;
+      ? nearbyData?.busStops?.[0] || null
+      : nearbyData?.stations?.[0] || null;
 
   if (!chosenStop) {
-    const msg = "ふむ、近くに駅やバス停が見当たらぬようじゃ。別の場所からも探せるぞ。";
+    const msg = wantsBus
+      ? "ふむ、近くにバス停が見つからぬようじゃ。別の場所からも探せるぞ。"
+      : "ふむ、近くに駅が見つからぬようじゃ。別の場所からも探せるぞ。";
     if ($("emptyState")) $("emptyState").classList.add("hidden");
     if ($("resultContainer")) $("resultContainer").classList.remove("hidden");
     if ($("userQueryBubble")) $("userQueryBubble").textContent = `「${spokenText}」`;
     if ($("aiReplyLead")) $("aiReplyLead").textContent = msg;
+    if ($("aiReplyHighlights")) $("aiReplyHighlights").innerHTML = "";
     speechScript = msg;
     setCharacterState("error", msg);
     if (currentMode === "voice") sayShortPhrase(msg, handsFreeEnabled);
@@ -1510,9 +1526,79 @@ async function handleNearbyDestinationRequest(spokenText) {
 }
 
 function renderNearbyStopsBox(spokenText, reply, nearbyData, destText) {
-  const nearestStation = nearbyData?.stations?.[0] || null;
+  const busOnlyMode = isBusStopQuery(spokenText);
+  const nearestStation = busOnlyMode ? null : nearbyData?.stations?.[0] || null;
   const nearestBus = nearbyData?.busStops?.[0] || null;
   const nowLabel = nearbyData?.currentTimeJst || "";
+
+  if (busOnlyMode) {
+    if ($("emptyState")) $("emptyState").classList.add("hidden");
+    if ($("errorState")) $("errorState").classList.add("hidden");
+    if ($("resultContainer")) $("resultContainer").classList.remove("hidden");
+    if ($("userQueryBubble")) $("userQueryBubble").textContent = `「${spokenText}」`;
+
+    if (!nearestBus) {
+      const emptyBusMsg =
+        "近くにバス停が見つかりませんでした。検索範囲を広げるか、別の場所をお試しください。";
+      if ($("aiReplyLead")) $("aiReplyLead").textContent = emptyBusMsg;
+      if ($("aiReplyHighlights")) {
+        $("aiReplyHighlights").innerHTML = `
+          <div class="bg-amber-50/80 border border-amber-200 rounded-2xl p-3.5 text-xs sm:text-sm text-amber-950">
+            <p class="font-extrabold mb-1">🚌 一番近いバス停（見つかりませんでした）</p>
+            <p class="text-xs text-slate-700">周辺データにバス停が含まれない可能性があります。</p>
+          </div>
+        `;
+      }
+      speechScript = emptyBusMsg;
+      return;
+    }
+
+    const deps = Array.isArray(nearestBus.upcomingDeparturesJst)
+      ? nearestBus.upcomingDeparturesJst.join(" / ")
+      : "";
+    const cleanReply =
+      reply && !/一番近い駅|最寄り駅/.test(reply)
+        ? reply
+        : `一番近いバス停は${nearestBus.name}で、徒歩約${nearestBus.walkMinutes}分です。`;
+    if ($("aiReplyLead")) $("aiReplyLead").textContent = cleanReply;
+    speechScript = `一番近いバス停は${nearestBus.name}で、徒歩約${nearestBus.walkMinutes}分じゃ。`;
+
+    if ($("aiReplyHighlights")) {
+      $("aiReplyHighlights").innerHTML = `
+        <div class="space-y-2 pt-1">
+          ${
+            nowLabel
+              ? `<p class="text-xs font-extrabold text-slate-700">🕒 現在時刻（JST）${nowLabel} 基準のバス停目安</p>`
+              : ""
+          }
+          <div class="bg-amber-50/70 border border-amber-200 rounded-2xl p-3 text-xs sm:text-sm space-y-1">
+            <p class="font-extrabold text-amber-900 mb-1">🚌 一番近いバス停</p>
+            <div class="flex items-center justify-between gap-2">
+              <span class="font-bold text-slate-900">${nearestBus.name}${
+                nearestBus.operator
+                  ? ` <span class="text-xs font-normal text-slate-500">(${nearestBus.operator})</span>`
+                  : ""
+              }</span>
+              <span class="text-xs font-extrabold text-amber-700 shrink-0">徒歩約${
+                nearestBus.walkMinutes
+              }分（${nearestBus.distanceMeters}m）</span>
+            </div>
+            <p class="text-[11px] text-slate-600">
+              バス停着見込み <strong class="text-slate-800">${
+                nearestBus.estimatedArrivalTimeJst || "—"
+              }</strong>${
+                deps
+                  ? ` ／ 間に合う発車目安: <strong class="text-amber-800">${deps}</strong>`
+                  : ""
+              }
+            </p>
+          </div>
+        </div>
+      `;
+    }
+    return;
+  }
+
   if (!nearestStation && !nearestBus) return;
 
   if ($("emptyState")) $("emptyState").classList.add("hidden");
@@ -1740,13 +1826,14 @@ async function handleCasualConversation(spokenText) {
   }
 
   const isNearbyQuery = isNearbyOrInfoQuestion(spokenText);
+  const busOnlyMode = isBusStopQuery(spokenText);
   let nearbyData = { currentTimeJst: "", stations: [], busStops: [] };
   if (isNearbyQuery) {
     if (!originCoords && !currentOriginBefore) {
       await fetchGpsOrigin();
     }
     if (originCoords) {
-      nearbyData = await fetchNearbyStops(originCoords[0], originCoords[1], 1200);
+      nearbyData = await fetchNearbyStops(originCoords[0], originCoords[1], 1500);
     }
   }
 
@@ -1793,13 +1880,27 @@ async function handleCasualConversation(spokenText) {
 
     recordServiceUsage(data.remainingFreeUses);
 
-    const reply = toElderSpeechStyle(data.reply || "うむ、話しかけてくれて嬉しいぞ。");
-
+    const rawReply = data.reply || "うむ、話しかけてくれて嬉しいぞ。";
     const st = nearbyData?.stations?.[0];
-    const spokenSummary =
-      isNearbyQuery && st
+    const bs = nearbyData?.busStops?.[0];
+
+    const reply = toElderSpeechStyle(
+      busOnlyMode
+        ? bs
+          ? `一番近いバス停は${bs.name}で、徒歩約${bs.walkMinutes}分です。`
+          : "近くにバス停が見つかりませんでした。"
+        : rawReply
+    );
+
+    const spokenSummary = isNearbyQuery
+      ? busOnlyMode
+        ? bs
+          ? `一番近いバス停は${bs.name}で、徒歩約${bs.walkMinutes}分じゃ。`
+          : "近くにバス停が見つからぬようじゃ。"
+        : st
         ? `うむ、一番近い駅は${st.name}で、徒歩約${st.walkMinutes}分じゃ。`
-        : reply;
+        : reply
+      : reply;
 
     chatHistory.push({ role: "user", text: spokenText });
     chatHistory.push({ role: "assistant", text: reply });
@@ -2302,7 +2403,7 @@ if ($("searchForm")) {
     try {
       let nearbyForSearch = cachedNearbyStops;
       if (!nearbyForSearch && originCoords) {
-        nearbyForSearch = await fetchNearbyStops(originCoords[0], originCoords[1], 1200);
+        nearbyForSearch = await fetchNearbyStops(originCoords[0], originCoords[1], 1500);
       }
 
       const res = await fetch("/api/search", {
