@@ -1,4 +1,4 @@
-import express from "express";
+import express, { Request, Response } from "express";
 import cors from "cors";
 import dotenv from "dotenv";
 import path from "path";
@@ -23,8 +23,13 @@ const usageStore = new Map<string, number>();
 export interface RouteStep {
   stepNumber: number;
   title: string;
-  mode: "subway" | "train" | "bus" | "walk" | "ferry" | "other";
+  mode: "subway" | "train" | "shinkansen" | "bus" | "walk" | "ferry" | "other";
+  lineName: string;
+  boarding: string;
+  alighting: string;
+  durationMinutes: number | null;
   durationText: string;
+  fareText: string;
   detail: string;
   speech: string;
 }
@@ -38,14 +43,24 @@ export interface RoutePlan {
   steps: RouteStep[];
 }
 
-function getClientId(req: express.Request): string {
+interface ChatHistoryItem {
+  role?: string;
+  content?: string;
+}
+
+interface GeoLocationInput {
+  lat?: number;
+  lng?: number;
+}
+
+function getClientId(req: Request): string {
   const headerId = String(req.header("x-client-id") || "").trim();
   if (headerId) return headerId;
   const ip = req.ip || req.socket.remoteAddress || "anonymous";
   return `ip_${ip}`;
 }
 
-function isProRequest(req: express.Request): boolean {
+function isProRequest(req: Request): boolean {
   const sessionId = String(req.header("x-checkout-session-id") || "").trim();
   return Boolean(sessionId && sessionId.startsWith("cs_"));
 }
@@ -54,7 +69,7 @@ function checkAndIncrementFreeUsage(clientId: string): {
   allowed: boolean;
   remaining: number;
 } {
-  const used = usageStore.get(clientId) || 0;
+  const used = usageStore.get(clientId) ?? 0;
   if (used >= FREE_PLAN_LIMIT) {
     return { allowed: false, remaining: 0 };
   }
@@ -67,7 +82,7 @@ function looksLikeTransitQuery(text: string): boolean {
   const t = String(text || "").trim();
   if (!t) return false;
   return (
-    /(行き方|ルート|経路|乗り換え|乗換|何分|どれくらい|時間|運賃|料金|電車|地下鉄|バス|徒歩|駅|港|向かい|行きたい|行きた)/i.test(
+    /(行き方|ルート|経路|乗り換え|乗換|何分|どれくらい|時間|運賃|料金|電車|地下鉄|新幹線|バス|徒歩|駅|港|空港|向かい|行きたい|行きた)/i.test(
       t
     ) && /(から|まで|へ|→|⇒|〜|～|行きたい|行きた)/i.test(t)
   );
@@ -78,7 +93,7 @@ function extractJsonObject(raw: string): Record<string, unknown> | null {
   if (!text) return null;
 
   const fencedMatch = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  const candidate = fencedMatch ? fencedMatch[1].trim() : text;
+  const candidate = fencedMatch?.[1] ? fencedMatch[1].trim() : text;
 
   const firstBrace = candidate.indexOf("{");
   const lastBrace = candidate.lastIndexOf("}");
@@ -87,10 +102,11 @@ function extractJsonObject(raw: string): Record<string, unknown> | null {
   }
 
   try {
-    return JSON.parse(candidate.slice(firstBrace, lastBrace + 1)) as Record<
-      string,
-      unknown
-    >;
+    const parsed: unknown = JSON.parse(candidate.slice(firstBrace, lastBrace + 1));
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+    return null;
   } catch {
     return null;
   }
@@ -98,48 +114,100 @@ function extractJsonObject(raw: string): Record<string, unknown> | null {
 
 function normalizeMode(rawMode: unknown): RouteStep["mode"] {
   const m = String(rawMode || "").toLowerCase();
-  if (m.includes("subway") || m.includes("地下鉄")) return "subway";
-  if (m.includes("train") || m.includes("jr") || m.includes("電車") || m.includes("鉄道"))
+  if (m.includes("shinkansen") || m.includes("新幹線")) return "shinkansen";
+  if (m.includes("subway") || m.includes("地下鉄") || m.includes("メトロ")) {
+    return "subway";
+  }
+  if (
+    m.includes("train") ||
+    m.includes("jr") ||
+    m.includes("電車") ||
+    m.includes("鉄道") ||
+    m.includes("私鉄")
+  ) {
     return "train";
+  }
   if (m.includes("bus") || m.includes("バス")) return "bus";
   if (m.includes("walk") || m.includes("徒歩")) return "walk";
-  if (m.includes("ferry") || m.includes("船")) return "ferry";
+  if (m.includes("ferry") || m.includes("船") || m.includes("フェリー")) {
+    return "ferry";
+  }
   return "other";
 }
 
-function sanitizeRoutePlan(parsed: Record<string, unknown>, fallbackQuery: string): RoutePlan | null {
+function sanitizeRoutePlan(
+  parsed: Record<string, unknown>,
+  fallbackQuery: string
+): RoutePlan | null {
   const rawSteps = Array.isArray(parsed.steps) ? parsed.steps : [];
-  const steps: RouteStep[] = rawSteps
-    .map((item, idx) => {
-      if (!item || typeof item !== "object") return null;
-      const obj = item as Record<string, unknown>;
-      const title = String(obj.title || `ステップ${idx + 1}`).trim();
-      const detail = String(obj.detail || "").trim();
-      if (!detail) return null;
-      const durationText = String(obj.durationText || "").trim();
-      const speech = String(
-        obj.speech || `${title}。${detail}${durationText ? `。目安は${durationText}じゃ。` : "。"}`
-      ).trim();
+  const steps: RouteStep[] = [];
 
-      return {
-        stepNumber: idx + 1,
-        title,
-        mode: normalizeMode(obj.mode),
-        durationText,
-        detail,
-        speech,
-      };
-    })
-    .filter((s): s is RouteStep => Boolean(s));
+  for (let idx = 0; idx < rawSteps.length; idx += 1) {
+    const item: unknown = rawSteps[idx];
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const obj = item as Record<string, unknown>;
 
-  if (!steps.length) return null;
+    const lineName = String(obj.lineName ?? obj.line ?? "").trim();
+    const boarding = String(obj.boarding ?? obj.from ?? "").trim();
+    const alighting = String(obj.alighting ?? obj.to ?? "").trim();
 
-  const origin = String(parsed.origin || "出発地").trim() || "出発地";
-  const destination = String(parsed.destination || fallbackQuery).trim() || fallbackQuery;
-  const totalDurationText = String(parsed.totalDurationText || "").trim();
-  const fareText = String(parsed.fareText || "").trim();
+    const rawMinutes = Number(obj.durationMinutes);
+    const durationMinutes =
+      Number.isFinite(rawMinutes) && rawMinutes > 0
+        ? Math.round(rawMinutes)
+        : null;
+
+    const durationText =
+      String(obj.durationText ?? "").trim() ||
+      (durationMinutes !== null ? `約${durationMinutes}分` : "");
+
+    const fareText = String(obj.fareText ?? "").trim();
+
+    const title =
+      String(obj.title ?? "").trim() ||
+      (lineName
+        ? `${lineName}${durationText ? `（${durationText}）` : ""}`
+        : `ステップ${steps.length + 1}`);
+
+    const builtDetail = [
+      boarding && alighting ? `${boarding}から乗車し、${alighting}で下車` : "",
+      fareText ? `運賃目安 ${fareText}` : "",
+    ]
+      .filter(Boolean)
+      .join("。");
+
+    const detail = String(obj.detail ?? "").trim() || builtDetail;
+    if (!detail && !lineName) continue;
+
+    const speech = String(
+      obj.speech ??
+        `${title}。${detail}${durationText ? `。目安は${durationText}じゃ。` : "。"}`
+    ).trim();
+
+    steps.push({
+      stepNumber: steps.length + 1,
+      title,
+      mode: normalizeMode(obj.mode),
+      lineName,
+      boarding,
+      alighting,
+      durationMinutes,
+      durationText,
+      fareText,
+      detail,
+      speech,
+    });
+  }
+
+  if (steps.length === 0) return null;
+
+  const origin = String(parsed.origin ?? "出発地").trim() || "出発地";
+  const destination =
+    String(parsed.destination ?? fallbackQuery).trim() || fallbackQuery;
+  const totalDurationText = String(parsed.totalDurationText ?? "").trim();
+  const fareText = String(parsed.fareText ?? "").trim();
   const summary =
-    String(parsed.summary || "").trim() ||
+    String(parsed.summary ?? "").trim() ||
     `${origin}から${destination}までは${steps.length}ステップの案内じゃ。`;
 
   return {
@@ -152,38 +220,65 @@ function sanitizeRoutePlan(parsed: Record<string, unknown>, fallbackQuery: strin
   };
 }
 
+function formatHistoryLines(history: unknown): string {
+  if (!Array.isArray(history)) return "";
+  const lines: string[] = [];
+  const startIdx = Math.max(0, history.length - 6);
+  for (let i = startIdx; i < history.length; i += 1) {
+    const entry: unknown = history[i];
+    if (!entry || typeof entry !== "object") continue;
+    const item = entry as ChatHistoryItem;
+    const roleLabel = item.role === "assistant" ? "案内役" : "利用者";
+    const contentText = String(item.content ?? "").trim();
+    if (contentText) {
+      lines.push(`${roleLabel}: ${contentText}`);
+    }
+  }
+  return lines.join("\n");
+}
+
+function formatLocationText(location: unknown): string {
+  if (!location || typeof location !== "object") {
+    return "現在地GPS: 指定なし";
+  }
+  const loc = location as GeoLocationInput;
+  if (
+    typeof loc.lat === "number" &&
+    Number.isFinite(loc.lat) &&
+    typeof loc.lng === "number" &&
+    Number.isFinite(loc.lng)
+  ) {
+    return `現在地GPS: 緯度 ${loc.lat.toFixed(5)}, 経度 ${loc.lng.toFixed(5)}`;
+  }
+  return "現在地GPS: 指定なし";
+}
+
 async function generateTransitPlanWithSearch(params: {
   message: string;
-  history?: Array<{ role?: string; content?: string }>;
-  location?: { lat?: number; lng?: number } | null;
+  history?: unknown;
+  location?: unknown;
   characterId?: string;
 }): Promise<{ reply: string; routePlan: RoutePlan | null }> {
   if (!ai) {
     return {
-      reply: "APIキーが設定されていないのじゃ。サーバーの環境変数を確認するがよい。",
+      reply:
+        "APIキーが設定されていないのじゃ。サーバーの環境変数を確認するがよい。",
       routePlan: null,
     };
   }
 
-  const locText =
-    params.location &&
-    typeof params.location.lat === "number" &&
-    typeof params.location.lng === "number"
-      ? `現在地GPS: 緯度 ${params.location.lat.toFixed(5)}, 経度 ${params.location.lng.toFixed(5)}`
-      : "現在地GPS: 指定なし";
-
-  const historyLines = Array.isArray(params.history)
-    ? params.history
-        .slice(-6)
-        .map((h) => `${h.role === "assistant" ? "案内役" : "利用者"}: ${String(h.content || "")}`)
-        .join("\n")
-    : "";
+  const locText = formatLocationText(params.location);
+  const historyLines = formatHistoryLines(params.history);
 
   const prompt = `
-あなたは日本の公共交通機関（地下鉄・JR・私鉄・路線バス・徒歩）を案内するナビゲーションAIです。
-必ずGoogle検索を使って実際の路線名・乗換駅・所要時間の目安・運賃目安を確認してください。
-距離や乗換を推測で短縮して「数十分で着く」のような誤った案内をするのは厳禁です。
-（例：福岡市の六本松駅から北九州市の門司港駅へ行く場合、地下鉄七隈線で博多駅へ向かい、そこからJR鹿児島本線などを乗り継ぐため、合計で約1時間半〜2時間前後かかります）
+あなたは日本全国の公共交通機関（JR在来線・新幹線・地下鉄・私鉄・路線バス・高速バス・フェリー・徒歩）を正確に案内するナビゲーションAIです。
+
+【厳守ルール】
+1. 必ずGoogle検索ツールを使って、出発地から目的地までの「実際の路線名」「実際の停車駅・停留所」「現実的な所要時間」「運賃目安」を確認してから回答してください。
+2. 特定の路線に無理やり直通させないでください。その路線が通っていない駅を「下車（alighting）」に指定するのは厳禁です。
+3. 乗り換えが必要な場合は、必ず乗換駅・乗換バス停ごとにステップを分割してください（ステップ1の「alighting」とステップ2の「boarding」が自然につながるようにすること）。
+4. 距離や乗換を推測で短縮して「数十分で着く」など誤った時間案内をしないでください。
+5. 徒歩移動（出発地→最寄り駅、乗換移動、降車駅→目的地）がある場合も分かりやすくステップに含めてください。
 
 ${locText}
 ${historyLines ? `直近の会話:\n${historyLines}\n` : ""}
@@ -193,15 +288,20 @@ ${historyLines ? `直近の会話:\n${historyLines}\n` : ""}
 {
   "origin": "出発地名",
   "destination": "目的地名",
-  "totalDurationText": "全体の所要時間の目安（例：約1時間40分〜1時間50分）",
-  "fareText": "運賃の目安（例：約1,600円〜1,800円前後）",
+  "totalDurationText": "全体の所要時間の目安（例：約1時間45分）",
+  "fareText": "合計運賃の目安（例：約1,780円）",
   "summary": "全体概要（1〜2文で簡潔に）",
   "steps": [
     {
-      "title": "短いステップ見出し（例：1. 地下鉄七隈線で博多駅へ）",
-      "mode": "subway | train | bus | walk | ferry | other",
-      "durationText": "この区間の目安時間（例：約13分）",
-      "detail": "乗る路線・行先・降車駅・乗り換えの具体的な手順",
+      "title": "路線名や移動手段の見出し（例：JR鹿児島本線 快速 小倉行）",
+      "mode": "subway | train | shinkansen | bus | walk | ferry | other",
+      "lineName": "正確な路線名・バス系統名（徒歩の場合は「徒歩」）",
+      "boarding": "乗車駅・乗車バス停・出発地点",
+      "alighting": "降車駅・降車バス停・到着地点",
+      "durationMinutes": 15,
+      "durationText": "約15分",
+      "fareText": "約260円",
+      "detail": "乗る路線・行先方面・降車駅・乗り換えの具体的な手順",
       "speech": "キャラクターが読み上げる60文字以内の自然な案内文"
     }
   ]
@@ -213,27 +313,33 @@ ${historyLines ? `直近の会話:\n${historyLines}\n` : ""}
     contents: prompt,
     config: {
       tools: [{ googleSearch: {} }],
-      temperature: 0.2,
+      temperature: 0.1,
     },
   });
 
-  const rawText = response.text || "";
+  const rawText = String(response.text ?? "");
   const parsed = extractJsonObject(rawText);
   const routePlan = parsed ? sanitizeRoutePlan(parsed, params.message) : null;
 
-  if (routePlan) {
-    const first = routePlan.steps[0];
+  if (routePlan && routePlan.steps.length > 0) {
+    const firstStep = routePlan.steps[0];
     const metaParts = [
-      routePlan.totalDurationText ? `所要目安: ${routePlan.totalDurationText}` : "",
+      routePlan.totalDurationText
+        ? `所要目安: ${routePlan.totalDurationText}`
+        : "",
       routePlan.fareText ? `運賃目安: ${routePlan.fareText}` : "",
     ]
       .filter(Boolean)
       .join(" / ");
 
+    const firstStepText = firstStep
+      ? `まずはステップ1：${firstStep.title} — ${firstStep.detail}`
+      : "";
+
     const reply = [
       routePlan.summary,
       metaParts ? `（${metaParts}）` : "",
-      `まずはステップ1：${first.title} — ${first.detail}`,
+      firstStepText,
     ]
       .filter(Boolean)
       .join("\n");
@@ -242,14 +348,16 @@ ${historyLines ? `直近の会話:\n${historyLines}\n` : ""}
   }
 
   return {
-    reply: rawText.trim() || "経路を調べたが、うまくまとめられなかったのじゃ。もう一度試すがよい。",
+    reply:
+      rawText.trim() ||
+      "経路を調べたが、うまくまとめられなかったのじゃ。もう一度試すがよい。",
     routePlan: null,
   };
 }
 
 async function generateGeneralChat(params: {
   message: string;
-  history?: Array<{ role?: string; content?: string }>;
+  history?: unknown;
   characterId?: string;
 }): Promise<string> {
   if (!ai) {
@@ -261,26 +369,24 @@ async function generateGeneralChat(params: {
       ? "あなたは元気な案内ロボット「ナビロボ」です。明るく親しみやすく短めに答えてください。"
       : "あなたは落ち着いた魚の案内役「コイロボ（長老キャラ）」です。「〜のじゃ」「〜であるぞ」などの威厳ある優しい口調で簡潔に答えてください。";
 
-  const historyLines = Array.isArray(params.history)
-    ? params.history
-        .slice(-6)
-        .map((h) => `${h.role === "assistant" ? "AI" : "User"}: ${String(h.content || "")}`)
-        .join("\n")
-    : "";
+  const historyLines = formatHistoryLines(params.history);
 
   const response = await ai.models.generateContent({
     model: MODEL_NAME,
     contents: `${charStyle}\n${historyLines ? `${historyLines}\n` : ""}ユーザー: ${params.message}`,
     config: {
       tools: [{ googleSearch: {} }],
-      temperature: 0.5,
+      temperature: 0.4,
     },
   });
 
-  return (response.text || "").trim() || "うむ、うまく聞き取れなかったのじゃ。もう一度話すのじゃ。";
+  return (
+    String(response.text ?? "").trim() ||
+    "うむ、うまく聞き取れなかったのじゃ。もう一度話すのじゃ。"
+  );
 }
 
-app.post("/api/chat", async (req, res) => {
+app.post("/api/chat", async (req: Request, res: Response) => {
   try {
     const clientId = getClientId(req);
     const pro = isProRequest(req);
@@ -298,14 +404,21 @@ app.post("/api/chat", async (req, res) => {
       remaining = usage.remaining;
     }
 
-    const message = String(req.body?.message || "").trim();
+    const body =
+      req.body && typeof req.body === "object"
+        ? (req.body as Record<string, unknown>)
+        : {};
+
+    const message = String(body.message ?? "").trim();
     if (!message) {
-      return res.status(400).json({ error: "EMPTY_MESSAGE", message: "メッセージが空です。" });
+      return res
+        .status(400)
+        .json({ error: "EMPTY_MESSAGE", message: "メッセージが空です。" });
     }
 
-    const history = Array.isArray(req.body?.history) ? req.body.history : [];
-    const location = req.body?.location || null;
-    const characterId = String(req.body?.characterId || "koi");
+    const history = body.history;
+    const location = body.location ?? null;
+    const characterId = String(body.characterId ?? "koi");
 
     if (looksLikeTransitQuery(message)) {
       const { reply, routePlan } = await generateTransitPlanWithSearch({
@@ -337,24 +450,35 @@ app.post("/api/chat", async (req, res) => {
   } catch (err) {
     console.error("/api/chat error:", err);
     return res.status(500).json({
-      reply: "通信や検索でエラーが起きたのじゃ。少し待ってからもう一度試すがよい。",
+      reply:
+        "通信や検索でエラーが起きたのじゃ。少し待ってからもう一度試すがよい。",
       routePlan: null,
     });
   }
 });
 
-app.post("/api/route", async (req, res) => {
+app.post("/api/route", async (req: Request, res: Response) => {
   try {
-    const message = String(req.body?.message || req.body?.query || "").trim();
+    const body =
+      req.body && typeof req.body === "object"
+        ? (req.body as Record<string, unknown>)
+        : {};
+
+    const message = String(body.message ?? body.query ?? "").trim();
     if (!message) {
-      return res.status(400).json({ error: "EMPTY_QUERY", message: "目的地や経路を指定してください。" });
+      return res.status(400).json({
+        error: "EMPTY_QUERY",
+        message: "目的地や経路を指定してください。",
+      });
     }
+
     const { reply, routePlan } = await generateTransitPlanWithSearch({
       message,
-      history: Array.isArray(req.body?.history) ? req.body.history : [],
-      location: req.body?.location || null,
-      characterId: String(req.body?.characterId || "koi"),
+      history: body.history,
+      location: body.location ?? null,
+      characterId: String(body.characterId ?? "koi"),
     });
+
     return res.json({ reply, routePlan });
   } catch (err) {
     console.error("/api/route error:", err);
@@ -365,7 +489,7 @@ app.post("/api/route", async (req, res) => {
   }
 });
 
-app.get("/api/health", (_req, res) => {
+app.get("/api/health", (_req: Request, res: Response) => {
   res.json({ ok: true, model: MODEL_NAME });
 });
 
