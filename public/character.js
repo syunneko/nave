@@ -84,13 +84,13 @@ const CHARACTER_PROFILES = {
     greeting: "ピピッ♪ ぼくナビロボ！おしゃべりも経路・料金案内も任せてね！",
     switchMsg: "ナビロボに交代したよ！いつでも話しかけてね♪",
   },
-  koi: {
+ koi: {
     id: "koi",
     name: "コイロボ",
     cols: 8,
     rows: 6,
     insetRatio: 0.065,
-    topRatio: -0.045,
+    topRatio: -0.06,
     bottomRatio: 0.11,
     sources: [
       "./koiai_4.jpg",
