@@ -1,5 +1,27 @@
 const $ = (id) => document.getElementById(id);
 
+const FREE_PLAN_LIMIT = 5;
+const STORAGE_KEY_CLIENT_ID = "navirobo_client_id";
+const STORAGE_KEY_USAGE_COUNT = "navirobo_free_usage_count";
+const STORAGE_KEY_SUB_SESSION = "navirobo_sub_session_id";
+const STORAGE_KEY_SUB_ACTIVE = "navirobo_sub_active";
+
+function getOrCreateClientId() {
+  let cid = localStorage.getItem(STORAGE_KEY_CLIENT_ID);
+  if (!cid) {
+    cid = `usr_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+    localStorage.setItem(STORAGE_KEY_CLIENT_ID, cid);
+  }
+  return cid;
+}
+
+const clientId = getOrCreateClientId();
+let freeUsageCount = Math.max(
+  0,
+  Number(localStorage.getItem(STORAGE_KEY_USAGE_COUNT) || "0") || 0
+);
+let isProSubscriber = localStorage.getItem(STORAGE_KEY_SUB_ACTIVE) === "true";
+
 let candidates = [];
 let bestId = "";
 let selectedId = "";
@@ -148,6 +170,164 @@ const MODE_BADGE = {
   walk:
     '<span class="px-2 py-0.5 text-xs font-bold rounded bg-slate-100 text-slate-700 border border-slate-200">🚶 徒歩</span>',
 };
+
+function getApiHeaders() {
+  const headers = {
+    "Content-Type": "application/json",
+    "x-client-id": clientId,
+  };
+  const savedSessionId = localStorage.getItem(STORAGE_KEY_SUB_SESSION);
+  if (savedSessionId) {
+    headers["x-checkout-session-id"] = savedSessionId;
+  }
+  return headers;
+}
+
+function canUseService() {
+  if (isProSubscriber) return true;
+  return freeUsageCount < FREE_PLAN_LIMIT;
+}
+
+function recordServiceUsage(serverRemaining) {
+  if (isProSubscriber) {
+    updateSubscriptionUI();
+    return;
+  }
+  if (typeof serverRemaining === "number" && Number.isFinite(serverRemaining)) {
+    freeUsageCount = Math.max(0, FREE_PLAN_LIMIT - serverRemaining);
+  } else {
+    freeUsageCount = Math.min(FREE_PLAN_LIMIT, freeUsageCount + 1);
+  }
+  localStorage.setItem(STORAGE_KEY_USAGE_COUNT, String(freeUsageCount));
+  updateSubscriptionUI();
+}
+
+function ensureSubscriptionModal() {
+  if ($("subPaywallModal")) return $("subPaywallModal");
+
+  const modal = document.createElement("div");
+  modal.id = "subPaywallModal";
+  modal.className =
+    "hidden fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4";
+  modal.innerHTML = `
+    <div class="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-200 space-y-4">
+      <div class="flex items-center justify-between">
+        <span class="px-2.5 py-1 rounded-full text-xs font-extrabold bg-amber-100 text-amber-900">
+          無料枠（5回）終了のお知らせ
+        </span>
+        <button id="closePaywallBtn" type="button" class="text-slate-400 hover:text-slate-700 text-lg font-bold px-2">
+          ✕
+        </button>
+      </div>
+      <h3 class="text-lg font-extrabold text-slate-900">
+        月額500円で案内・会話が無制限！
+      </h3>
+      <p class="text-xs sm:text-sm text-slate-600 leading-relaxed">
+        無料プランでは最大<strong>5回</strong>までご利用いただけます。月額500円プランに登録すると、音声会話も経路・料金検索も回数制限なしで使い放題になります。
+      </p>
+      <div class="bg-indigo-50/80 border border-indigo-200 rounded-2xl p-3.5 text-xs sm:text-sm text-indigo-950 space-y-1">
+        <p class="font-extrabold">✨ 月額500円プラン（税込）</p>
+        <p>・音声対話 / ルート・運賃検索が<strong>無制限</strong></p>
+        <p>・いつでも解約可能</p>
+      </div>
+      <div class="flex flex-col sm:flex-row gap-2 pt-1">
+        <button id="paywallCheckoutBtn" type="button" class="flex-1 py-3 px-4 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold text-sm shadow-sm transition cursor-pointer">
+          月額500円で無制限にする
+        </button>
+        <button id="paywallLaterBtn" type="button" class="py-3 px-4 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs sm:text-sm transition cursor-pointer">
+          閉じる
+        </button>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(modal);
+
+  $("closePaywallBtn").onclick = () => modal.classList.add("hidden");
+  $("paywallLaterBtn").onclick = () => modal.classList.add("hidden");
+  $("paywallCheckoutBtn").onclick = () => startSubscriptionCheckout();
+  return modal;
+}
+
+function showSubscriptionPaywall(announceVoice = false) {
+  const modal = ensureSubscriptionModal();
+  modal.classList.remove("hidden");
+  const msg =
+    "無料プランの5回を使い切ったのじゃ。月額500円プランに入れば無制限で案内できるぞ。";
+  setCharacterState("idle", msg);
+  if (announceVoice && currentMode === "voice") {
+    sayShortPhrase(msg, false);
+  }
+}
+
+function ensureSettingsSubscriptionCard() {
+  const saveBtn = $("saveSettingsBtn");
+  if (!saveBtn || $("settingsSubCard")) return;
+
+  const container = saveBtn.parentElement;
+  if (!container) return;
+
+  const card = document.createElement("div");
+  card.id = "settingsSubCard";
+  card.className =
+    "mt-3 mb-3 p-3.5 rounded-2xl border border-indigo-200 bg-indigo-50/70 text-xs sm:text-sm space-y-2";
+  card.innerHTML = `
+    <div class="flex items-center justify-between gap-2">
+      <span class="font-extrabold text-indigo-950">💳 ご利用プラン</span>
+      <span id="settingsPlanBadge" class="px-2 py-0.5 rounded-full text-[11px] font-extrabold bg-white text-indigo-800 border border-indigo-200">
+        確認中...
+      </span>
+    </div>
+    <p id="settingsPlanDesc" class="text-xs text-slate-700"></p>
+    <button id="settingsSubscribeBtn" type="button" class="w-full py-2.5 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold text-xs transition cursor-pointer">
+      月額500円で無制限プランに登録
+    </button>
+  `;
+  container.insertBefore(card, saveBtn);
+  $("settingsSubscribeBtn").onclick = () => startSubscriptionCheckout();
+}
+
+function updateSubscriptionUI() {
+  ensureSettingsSubscriptionCard();
+  const remaining = Math.max(0, FREE_PLAN_LIMIT - freeUsageCount);
+  const badgeText = isProSubscriber
+    ? "👑 月額500円プラン（無制限）"
+    : `🆓 無料プラン（残り ${remaining}/${FREE_PLAN_LIMIT}回）`;
+
+  if ($("settingsPlanBadge")) {
+    $("settingsPlanBadge").textContent = isProSubscriber
+      ? "👑 無制限プラン有効"
+      : `🆓 残り ${remaining} / ${FREE_PLAN_LIMIT}回`;
+  }
+  if ($("settingsPlanDesc")) {
+    $("settingsPlanDesc").textContent = isProSubscriber
+      ? "現在すべての音声会話・経路検索を回数制限なしでご利用いただけます。"
+      : `無料プランは最大${FREE_PLAN_LIMIT}回まで利用できます（現在 ${freeUsageCount}回使用済み）。`;
+  }
+  if ($("settingsSubscribeBtn")) {
+    $("settingsSubscribeBtn").classList.toggle("hidden", isProSubscriber);
+  }
+
+  let statusPill = $("planStatusPill");
+  if (!statusPill) {
+    const anchor = $("settingsSummaryVoice") || $("settingsSummaryInput");
+    if (anchor && anchor.parentElement) {
+      statusPill = document.createElement("button");
+      statusPill.id = "planStatusPill";
+      statusPill.type = "button";
+      statusPill.className =
+        "mt-1.5 inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-extrabold bg-indigo-50 text-indigo-800 border border-indigo-200 hover:bg-indigo-100 transition cursor-pointer";
+      statusPill.onclick = () => {
+        if (!isProSubscriber) showSubscriptionPaywall(false);
+      };
+      anchor.parentElement.appendChild(statusPill);
+    }
+  }
+  if (statusPill) {
+    statusPill.textContent = isProSubscriber
+      ? badgeText
+      : `${badgeText} ・ タップで無制限化`;
+  }
+}
 
 function clearRouteState() {
   candidates = [];
@@ -812,6 +992,7 @@ function updateSettingsSummary() {
   const text = `${charLabel} ／ ${flightLabel} ／ ${prefLabel}`;
   if ($("settingsSummaryVoice")) $("settingsSummaryVoice").textContent = text;
   if ($("settingsSummaryInput")) $("settingsSummaryInput").textContent = text;
+  updateSubscriptionUI();
 }
 
 function syncHandsFree(enabled) {
@@ -824,6 +1005,7 @@ if ($("handsFreeToggle")) $("handsFreeToggle").onchange = (e) => syncHandsFree(e
 if ($("modalHandsFree")) $("modalHandsFree").onchange = (e) => syncHandsFree(e.target.checked);
 
 function openSettingsModal() {
+  updateSubscriptionUI();
   const flightEl = document.querySelector(
     `input[name="modalFlightOption"][value="${searchSettings.includeFlight ? "yes" : "no"}"]`
   );
@@ -1054,7 +1236,7 @@ async function fetchNearbyStops(lat, lng, radiusMeters = 1200) {
   try {
     const res = await fetch("/api/nearby", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: getApiHeaders(),
       body: JSON.stringify({ lat, lng, radiusMeters }),
     });
     if (!res.ok) return { currentTimeJst: "", stations: [], busStops: [] };
@@ -1272,6 +1454,11 @@ async function handleCasualConversation(spokenText) {
     return;
   }
 
+  if (!canUseService()) {
+    showSubscriptionPaywall(true);
+    return;
+  }
+
   clearRouteState();
 
   const currentOriginBefore = $("origin") ? $("origin").value.trim() : "";
@@ -1315,7 +1502,7 @@ async function handleCasualConversation(spokenText) {
   try {
     const res = await fetch("/api/chat", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: getApiHeaders(),
       body: JSON.stringify({
         message: spokenText,
         history: chatHistory,
@@ -1326,6 +1513,17 @@ async function handleCasualConversation(spokenText) {
       }),
     });
     const data = await res.json();
+
+    if (res.status === 402 && data.code === "LIMIT_REACHED") {
+      freeUsageCount = FREE_PLAN_LIMIT;
+      localStorage.setItem(STORAGE_KEY_USAGE_COUNT, String(freeUsageCount));
+      updateSubscriptionUI();
+      showSubscriptionPaywall(true);
+      return;
+    }
+
+    recordServiceUsage(data.remainingFreeUses);
+
     const reply = toElderSpeechStyle(data.reply || "うむ、話しかけてくれて嬉しいぞ。");
 
     const st = nearbyData?.stations?.[0];
@@ -1561,6 +1759,11 @@ function setListening(active) {
 }
 
 function startVoice() {
+  if (!canUseService()) {
+    showSubscriptionPaywall(true);
+    return;
+  }
+
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SR) {
     if ($("voiceBox")) $("voiceBox").classList.remove("hidden");
@@ -1629,6 +1832,11 @@ function startVoice() {
 
     if (!isTransitIntent(spoken) || (!p.to && !changingMidway)) {
       await handleCasualConversation(spoken);
+      return;
+    }
+
+    if (!canUseService()) {
+      showSubscriptionPaywall(true);
       return;
     }
 
@@ -1791,6 +1999,11 @@ if ($("searchForm")) {
       return;
     }
 
+    if (!canUseService()) {
+      showSubscriptionPaywall(shouldSpeak);
+      return;
+    }
+
     clearRouteState();
 
     setCharacterState(
@@ -1811,7 +2024,7 @@ if ($("searchForm")) {
 
       const res = await fetch("/api/search", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: getApiHeaders(),
         body: JSON.stringify({
           origin,
           destination,
@@ -1824,7 +2037,18 @@ if ($("searchForm")) {
       });
       const data = await res.json();
 
+      if (res.status === 402 && data.code === "LIMIT_REACHED") {
+        if ($("loadingState")) $("loadingState").classList.add("hidden");
+        freeUsageCount = FREE_PLAN_LIMIT;
+        localStorage.setItem(STORAGE_KEY_USAGE_COUNT, String(freeUsageCount));
+        updateSubscriptionUI();
+        showSubscriptionPaywall(shouldSpeak);
+        return;
+      }
+
       if (!res.ok) throw new Error(data.error || "検索に失敗しました");
+
+      recordServiceUsage(data.remainingFreeUses);
 
       candidates = data.candidates;
       bestId = data.bestRouteId;
@@ -1856,27 +2080,83 @@ if ($("searchForm")) {
 }
 
 async function startSubscriptionCheckout() {
-  const res = await fetch("/api/create-checkout-session", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-  });
-  const data = await res.json();
-  if (res.ok && data.url) {
-    window.location.href = data.url;
-  } else {
-    alert(data.error || "決済画面を開けませんでした。");
+  try {
+    const res = await fetch("/api/create-checkout-session", {
+      method: "POST",
+      headers: getApiHeaders(),
+      body: JSON.stringify({ clientId }),
+    });
+    const data = await res.json();
+    if (res.ok && data.url) {
+      window.location.href = data.url;
+    } else {
+      alert(data.error || "決済画面を開けませんでした。");
+    }
+  } catch {
+    alert("決済サーバーとの通信に失敗しました。");
   }
 }
 
 async function refreshSubscriptionStatus() {
   try {
-    const res = await fetch("/api/subscription-status");
+    const savedSessionId = localStorage.getItem(STORAGE_KEY_SUB_SESSION) || "";
+    const qs = new URLSearchParams({ clientId });
+    if (savedSessionId) qs.set("sessionId", savedSessionId);
+
+    const res = await fetch(`/api/subscription-status?${qs.toString()}`);
     if (!res.ok) return null;
-    return await res.json();
+    const data = await res.json();
+
+    isProSubscriber = Boolean(data.active);
+    localStorage.setItem(STORAGE_KEY_SUB_ACTIVE, String(isProSubscriber));
+    if (typeof data.usedCount === "number") {
+      freeUsageCount = Math.max(freeUsageCount, data.usedCount);
+      localStorage.setItem(STORAGE_KEY_USAGE_COUNT, String(freeUsageCount));
+    }
+    updateSubscriptionUI();
+    return data;
   } catch {
     return null;
   }
 }
 
+async function handleCheckoutReturnFromUrl() {
+  const params = new URLSearchParams(window.location.search);
+  const subResult = params.get("sub");
+  const returnedSessionId = params.get("session_id");
+
+  if (subResult === "success" && returnedSessionId) {
+    localStorage.setItem(STORAGE_KEY_SUB_SESSION, returnedSessionId);
+    try {
+      const res = await fetch("/api/verify-checkout-session", {
+        method: "POST",
+        headers: getApiHeaders(),
+        body: JSON.stringify({ sessionId: returnedSessionId, clientId }),
+      });
+      const data = await res.json();
+      if (res.ok && data.active) {
+        isProSubscriber = true;
+        localStorage.setItem(STORAGE_KEY_SUB_ACTIVE, "true");
+        updateSubscriptionUI();
+        setCharacterState(
+          "happy",
+          "月額500円の無制限プランが有効になったぞ！いつでも何処へでも案内いたそう。"
+        );
+      }
+    } catch {
+      // ネットワーク一時エラー時は refreshSubscriptionStatus で再確認
+    }
+  }
+
+  if (subResult) {
+    const cleanUrl = `${window.location.pathname}${window.location.hash}`;
+    window.history.replaceState({}, "", cleanUrl);
+  }
+
+  await refreshSubscriptionStatus();
+}
+
 window.startSubscriptionCheckout = startSubscriptionCheckout;
 window.refreshSubscriptionStatus = refreshSubscriptionStatus;
+
+handleCheckoutReturnFromUrl();

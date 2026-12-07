@@ -10,24 +10,123 @@ const __dirname = path.dirname(__filename);
 
 const app = express();
 
+const FREE_PLAN_MAX_USES = 5;
+const MONTHLY_PLAN_PRICE_YEN = 500;
+
 const stripeSecretKey = (process.env.STRIPE_SECRET_KEY || "").trim();
 const stripeWebhookSecret = (process.env.STRIPE_WEBHOOK_SECRET || "").trim();
 const stripePriceId = (process.env.STRIPE_PRICE_ID || "").trim();
 
-const stripe = stripeSecretKey
-  ? new Stripe(stripeSecretKey, { apiVersion: "2026-11-18.endive" })
-  : null;
+const stripe = stripeSecretKey ? new Stripe(stripeSecretKey) : null;
 
-let subscriptionState: {
+interface UserSubscriptionRecord {
   active: boolean;
   status: string;
   customerId?: string | undefined;
   subscriptionId?: string | undefined;
   currentPeriodEnd?: number | undefined;
-} = {
-  active: false,
-  status: "inactive",
-};
+}
+
+const clientUsageMap = new Map<string, number>();
+const clientSubscriptionMap = new Map<string, UserSubscriptionRecord>();
+let globalActiveSubscription: UserSubscriptionRecord | null = null;
+
+function getClientIdFromRequest(req: express.Request): string {
+  const headerId = req.headers["x-client-id"];
+  if (typeof headerId === "string" && headerId.trim()) {
+    return headerId.trim().slice(0, 120);
+  }
+  const bodyId =
+    req.body && typeof (req.body as { clientId?: unknown }).clientId === "string"
+      ? (req.body as { clientId: string }).clientId.trim()
+      : "";
+  if (bodyId) return bodyId.slice(0, 120);
+
+  const queryId =
+    typeof req.query.clientId === "string" ? req.query.clientId.trim() : "";
+  if (queryId) return queryId.slice(0, 120);
+
+  return req.ip || "anonymous";
+}
+
+function getSubscriptionForClient(clientId: string): UserSubscriptionRecord {
+  const rec = clientSubscriptionMap.get(clientId);
+  if (rec && rec.active) return rec;
+  if (globalActiveSubscription && globalActiveSubscription.active) {
+    return globalActiveSubscription;
+  }
+  return rec || { active: false, status: "inactive" };
+}
+
+async function checkAndConsumeUsage(
+  req: express.Request
+): Promise<{
+  allowed: boolean;
+  active: boolean;
+  usedCount: number;
+  remainingFreeUses: number;
+}> {
+  const clientId = getClientIdFromRequest(req);
+  let sub = getSubscriptionForClient(clientId);
+
+  const sessionIdHeader = req.headers["x-checkout-session-id"];
+  const sessionId =
+    typeof sessionIdHeader === "string" ? sessionIdHeader.trim() : "";
+
+  if (!sub.active && stripe && sessionId) {
+    try {
+      const session = await stripe.checkout.sessions.retrieve(sessionId);
+      if (
+        session.mode === "subscription" &&
+        (session.payment_status === "paid" || session.status === "complete")
+      ) {
+        sub = {
+          active: true,
+          status: "active",
+          customerId:
+            typeof session.customer === "string" ? session.customer : undefined,
+          subscriptionId:
+            typeof session.subscription === "string"
+              ? session.subscription
+              : undefined,
+        };
+        clientSubscriptionMap.set(clientId, sub);
+      }
+    } catch {
+      // セッション取得失敗時は通常判定を継続
+    }
+  }
+
+  const usedCount = clientUsageMap.get(clientId) ?? 0;
+
+  if (sub.active) {
+    return {
+      allowed: true,
+      active: true,
+      usedCount,
+      remainingFreeUses: -1,
+    };
+  }
+
+  if (usedCount >= FREE_PLAN_MAX_USES) {
+    return {
+      allowed: false,
+      active: false,
+      usedCount,
+      remainingFreeUses: 0,
+    };
+  }
+
+  const nextUsed = usedCount + 1;
+  clientUsageMap.set(clientId, nextUsed);
+
+  return {
+    allowed: true,
+    active: false,
+    usedCount: nextUsed,
+    remainingFreeUses: Math.max(0, FREE_PLAN_MAX_USES - nextUsed),
+  };
+}
 
 app.post(
   "/api/webhook",
@@ -60,7 +159,8 @@ app.post(
     switch (event.type) {
       case "checkout.session.completed": {
         const session = event.data.object as Stripe.Checkout.Session;
-        subscriptionState = {
+        const clientId = (session.client_reference_id || "").trim();
+        const record: UserSubscriptionRecord = {
           active: true,
           status: "active",
           customerId:
@@ -70,6 +170,11 @@ app.post(
               ? session.subscription
               : undefined,
         };
+        if (clientId) {
+          clientSubscriptionMap.set(clientId, record);
+        } else {
+          globalActiveSubscription = record;
+        }
         break;
       }
       case "customer.subscription.updated": {
@@ -78,7 +183,7 @@ app.post(
         const periodEnd =
           (sub as unknown as { current_period_end?: number }).current_period_end ??
           sub.items?.data?.[0]?.current_period_end;
-        subscriptionState = {
+        const updatedRecord: UserSubscriptionRecord = {
           active: isActive,
           status: sub.status,
           customerId:
@@ -86,17 +191,49 @@ app.post(
           subscriptionId: sub.id,
           currentPeriodEnd: periodEnd,
         };
+        for (const [cid, existing] of clientSubscriptionMap.entries()) {
+          if (
+            existing.subscriptionId === sub.id ||
+            (updatedRecord.customerId &&
+              existing.customerId === updatedRecord.customerId)
+          ) {
+            clientSubscriptionMap.set(cid, updatedRecord);
+          }
+        }
+        if (
+          globalActiveSubscription &&
+          (globalActiveSubscription.subscriptionId === sub.id ||
+            (updatedRecord.customerId &&
+              globalActiveSubscription.customerId === updatedRecord.customerId))
+        ) {
+          globalActiveSubscription = updatedRecord;
+        }
         break;
       }
       case "customer.subscription.deleted": {
         const sub = event.data.object as Stripe.Subscription;
-        subscriptionState = {
+        const canceledRecord: UserSubscriptionRecord = {
           active: false,
           status: sub.status,
           customerId:
             typeof sub.customer === "string" ? sub.customer : undefined,
           subscriptionId: sub.id,
         };
+        for (const [cid, existing] of clientSubscriptionMap.entries()) {
+          if (
+            existing.subscriptionId === sub.id ||
+            (canceledRecord.customerId &&
+              existing.customerId === canceledRecord.customerId)
+          ) {
+            clientSubscriptionMap.set(cid, canceledRecord);
+          }
+        }
+        if (
+          globalActiveSubscription &&
+          globalActiveSubscription.subscriptionId === sub.id
+        ) {
+          globalActiveSubscription = canceledRecord;
+        }
         break;
       }
       default:
@@ -971,21 +1108,41 @@ function buildFallbackRoutes(
 }
 
 app.post("/api/create-checkout-session", async (req, res) => {
-  if (!stripe || !stripePriceId) {
+  if (!stripe) {
     res.status(500).json({
-      error: "STRIPE_SECRET_KEY または STRIPE_PRICE_ID が設定されていません。",
+      error: "STRIPE_SECRET_KEY が設定されていません。",
     });
     return;
   }
 
   try {
+    const clientId = getClientIdFromRequest(req);
     const originUrl =
       req.headers.origin || `${req.protocol}://${req.get("host")}`;
 
+    const lineItems: Stripe.Checkout.SessionCreateParams.LineItem[] =
+      stripePriceId
+        ? [{ price: stripePriceId, quantity: 1 }]
+        : [
+            {
+              price_data: {
+                currency: "jpy",
+                product_data: {
+                  name: "ナビロボ・コイロボ 月額無制限プラン",
+                  description: "音声会話・経路・運賃検索が回数無制限",
+                },
+                unit_amount: MONTHLY_PLAN_PRICE_YEN,
+                recurring: { interval: "month" },
+              },
+              quantity: 1,
+            },
+          ];
+
     const session = await stripe.checkout.sessions.create({
       mode: "subscription",
-      line_items: [{ price: stripePriceId, quantity: 1 }],
-      success_url: `${originUrl}/?sub=success`,
+      client_reference_id: clientId,
+      line_items: lineItems,
+      success_url: `${originUrl}/?sub=success&session_id={CHECKOUT_SESSION_ID}`,
       cancel_url: `${originUrl}/?sub=cancel`,
     });
 
@@ -996,8 +1153,92 @@ app.post("/api/create-checkout-session", async (req, res) => {
   }
 });
 
-app.get("/api/subscription-status", (_req, res) => {
-  res.json(subscriptionState);
+app.post("/api/verify-checkout-session", async (req, res) => {
+  if (!stripe) {
+    res.status(500).json({ error: "Stripeが設定されていません。" });
+    return;
+  }
+
+  const { sessionId = "" } = (req.body || {}) as { sessionId?: string };
+  const cleanSessionId = sessionId.trim();
+  if (!cleanSessionId) {
+    res.status(400).json({ error: "sessionId が指定されていません。" });
+    return;
+  }
+
+  try {
+    const session = await stripe.checkout.sessions.retrieve(cleanSessionId);
+    const isPaid =
+      session.mode === "subscription" &&
+      (session.payment_status === "paid" || session.status === "complete");
+
+    if (isPaid) {
+      const clientId =
+        (session.client_reference_id || "").trim() ||
+        getClientIdFromRequest(req);
+      const record: UserSubscriptionRecord = {
+        active: true,
+        status: "active",
+        customerId:
+          typeof session.customer === "string" ? session.customer : undefined,
+        subscriptionId:
+          typeof session.subscription === "string"
+            ? session.subscription
+            : undefined,
+      };
+      clientSubscriptionMap.set(clientId, record);
+      res.json(record);
+      return;
+    }
+
+    res.json({ active: false, status: session.status || "unpaid" });
+  } catch (err) {
+    console.warn("Checkout検証エラー:", err);
+    res.status(400).json({ error: "決済セッションの確認に失敗しました。" });
+  }
+});
+
+app.get("/api/subscription-status", async (req, res) => {
+  const clientId = getClientIdFromRequest(req);
+  let sub = getSubscriptionForClient(clientId);
+
+  const sessionId =
+    typeof req.query.sessionId === "string" ? req.query.sessionId.trim() : "";
+
+  if (!sub.active && stripe && sessionId) {
+    try {
+      const session = await stripe.checkout.sessions.retrieve(sessionId);
+      if (
+        session.mode === "subscription" &&
+        (session.payment_status === "paid" || session.status === "complete")
+      ) {
+        sub = {
+          active: true,
+          status: "active",
+          customerId:
+            typeof session.customer === "string" ? session.customer : undefined,
+          subscriptionId:
+            typeof session.subscription === "string"
+              ? session.subscription
+              : undefined,
+        };
+        clientSubscriptionMap.set(clientId, sub);
+      }
+    } catch {
+      // セッション取得失敗時は現在の状態を返す
+    }
+  }
+
+  const usedCount = clientUsageMap.get(clientId) ?? 0;
+  res.json({
+    ...sub,
+    freeLimit: FREE_PLAN_MAX_USES,
+    usedCount,
+    remainingFreeUses: sub.active
+      ? -1
+      : Math.max(0, FREE_PLAN_MAX_USES - usedCount),
+    monthlyPriceYen: MONTHLY_PLAN_PRICE_YEN,
+  });
 });
 
 app.post("/api/nearby", async (req, res) => {
@@ -1031,6 +1272,16 @@ app.post("/api/nearby", async (req, res) => {
 });
 
 app.post("/api/chat", async (req, res) => {
+  const usage = await checkAndConsumeUsage(req);
+  if (!usage.allowed) {
+    res.status(402).json({
+      code: "LIMIT_REACHED",
+      error: `無料プランの上限（${FREE_PLAN_MAX_USES}回）に達しました。月額${MONTHLY_PLAN_PRICE_YEN}円プランで無制限にご利用いただけます。`,
+      remainingFreeUses: 0,
+    });
+    return;
+  }
+
   const {
     message,
     history = [],
@@ -1119,7 +1370,10 @@ app.post("/api/chat", async (req, res) => {
 
   const effectiveApiKey = (process.env.GEMINI_API_KEY || "").trim();
   if (!effectiveApiKey) {
-    res.json({ reply: fallbackReply });
+    res.json({
+      reply: fallbackReply,
+      remainingFreeUses: usage.remainingFreeUses,
+    });
     return;
   }
 
@@ -1176,14 +1430,30 @@ app.post("/api/chat", async (req, res) => {
     });
 
     const reply = (response.text || "").trim() || fallbackReply;
-    res.json({ reply });
+    res.json({
+      reply,
+      remainingFreeUses: usage.remainingFreeUses,
+    });
   } catch (err) {
     console.warn("チャットフォールバック:", err);
-    res.json({ reply: fallbackReply });
+    res.json({
+      reply: fallbackReply,
+      remainingFreeUses: usage.remainingFreeUses,
+    });
   }
 });
 
 app.post("/api/search", async (req, res) => {
+  const usage = await checkAndConsumeUsage(req);
+  if (!usage.allowed) {
+    res.status(402).json({
+      code: "LIMIT_REACHED",
+      error: `無料プランの上限（${FREE_PLAN_MAX_USES}回）に達しました。月額${MONTHLY_PLAN_PRICE_YEN}円プランで無制限にご利用いただけます。`,
+      remainingFreeUses: 0,
+    });
+    return;
+  }
+
   const {
     origin = "",
     destination = "",
@@ -1269,7 +1539,10 @@ app.post("/api/search", async (req, res) => {
 
   const effectiveApiKey = (process.env.GEMINI_API_KEY || "").trim();
   if (!effectiveApiKey) {
-    res.json(fallback);
+    res.json({
+      ...fallback,
+      remainingFreeUses: usage.remainingFreeUses,
+    });
     return;
   }
 
@@ -1353,15 +1626,22 @@ app.post("/api/search", async (req, res) => {
         res.json({
           candidates: normalized,
           bestRouteId,
+          remainingFreeUses: usage.remainingFreeUses,
         });
         return;
       }
     }
 
-    res.json(fallback);
+    res.json({
+      ...fallback,
+      remainingFreeUses: usage.remainingFreeUses,
+    });
   } catch (err) {
     console.warn("経路検索フォールバック:", err);
-    res.json(fallback);
+    res.json({
+      ...fallback,
+      remainingFreeUses: usage.remainingFreeUses,
+    });
   }
 });
 
