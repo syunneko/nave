@@ -87,7 +87,7 @@ const CHARACTER_PROFILES = {
     name: "コイロボ",
     cols: 8,
     rows: 6,
-    insetRatio: 0.035,
+    insetRatio: 0.065,
     sources: [
       "./koiai_4.jpg",
       "./koiai_4.png",
@@ -616,10 +616,10 @@ function getFrameSourceInfo(frameItem) {
   const cellH = sheetCanvas.height / rows;
 
   const baseInset = useInbetween
-    ? profile.inbetweenInsetRatio ?? 0.02
+    ? profile.inbetweenInsetRatio ?? 0.03
     : profile.insetRatio || 0;
-  const insetX = cellW * Math.max(0.02, baseInset * 0.6);
-  const insetY = cellH * Math.max(0.035, baseInset);
+  const insetX = cellW * Math.max(0.03, baseInset * 0.6);
+  const insetY = cellH * Math.max(0.065, baseInset);
 
   const sx = safeCol * cellW + insetX;
   const sy = safeRow * cellH + insetY;
@@ -649,7 +649,7 @@ function ensureFixedFrameCanvas(containerEl) {
 }
 
 function drawAspectFitFrame(ctx, canvasSize, info) {
-  const scale = Math.min(canvasSize / info.sw, canvasSize / info.sh);
+  const scale = Math.min(canvasSize / info.sw, canvasSize / info.sh) * 0.92;
   const dw = info.sw * scale;
   const dh = info.sh * scale;
   const dx = (canvasSize - dw) * 0.5;
