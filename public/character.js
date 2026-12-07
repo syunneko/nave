@@ -126,10 +126,10 @@ const CHARACTER_PROFILES = {
         { col: 1, row: 3 },
       ],
       thinking: [
-        { col: 1, row: 5 },
-        { col: 3, row: 5 },
-        { col: 2, row: 2 },
-        { col: 3, row: 2 },
+        { col: 0, row: 2 },
+        { col: 1, row: 2 },
+        { col: 0, row: 2 },
+        { col: 1, row: 2 },
       ],
       happy: [
         { col: 0, row: 4 },
