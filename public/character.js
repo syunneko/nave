@@ -38,6 +38,11 @@ let animFrameIndex = 0;
 let animLastStepTime = 0;
 let animStepDurationMs = 360;
 
+// 公共交通機関ステップ案内用の状態
+let activeRouteSteps = [];
+let activeRouteIndex = 0;
+let activeRouteMeta = null;
+
 const CHARACTER_PROFILES = {
   robo: {
     id: "robo",
@@ -502,6 +507,186 @@ function stopSpeech() {
     $("speakingIndicator").classList.replace("flex", "hidden");
   if (!isListening) setCharacterState("idle");
 }
+
+function modeIconLabel(mode) {
+  switch (mode) {
+    case "subway":
+      return "🚇 地下鉄";
+    case "train":
+      return "🚆 電車・JR";
+    case "bus":
+      return "🚌 バス";
+    case "walk":
+      return "🚶 徒歩";
+    case "ferry":
+      return "⛴️ 船";
+    default:
+      return "🧭 案内";
+  }
+}
+
+function renderRouteStepPanel() {
+  if (!activeRouteSteps.length) return;
+  const step = activeRouteSteps[activeRouteIndex] || activeRouteSteps[0];
+  const total = activeRouteSteps.length;
+  const isLast = activeRouteIndex >= total - 1;
+
+  window.__stepNavActive = true;
+  window.__currentStepIndex = activeRouteIndex;
+
+  let panel = $("routeStepGuidePanel");
+  if (!panel) {
+    const anchor = $("charBubble")?.parentElement || document.body;
+    panel = document.createElement("div");
+    panel.id = "routeStepGuidePanel";
+    panel.className =
+      "mt-3 p-3.5 rounded-2xl border border-indigo-200 bg-indigo-50/80 text-xs sm:text-sm space-y-2.5";
+    anchor.appendChild(panel);
+  }
+
+  const metaLine = activeRouteMeta
+    ? [
+        activeRouteMeta.origin && activeRouteMeta.destination
+          ? `${activeRouteMeta.origin} → ${activeRouteMeta.destination}`
+          : "",
+        activeRouteMeta.totalDurationText
+          ? `目安 ${activeRouteMeta.totalDurationText}`
+          : "",
+        activeRouteMeta.fareText ? `運賃 ${activeRouteMeta.fareText}` : "",
+      ]
+        .filter(Boolean)
+        .join(" / ")
+    : "";
+
+  panel.innerHTML = `
+    <div class="flex items-center justify-between gap-2">
+      <span class="font-extrabold text-indigo-950">
+        ${modeIconLabel(step.mode)} ステップ ${activeRouteIndex + 1} / ${total}
+        ${step.durationText ? `<span class="ml-1 text-indigo-700">（${step.durationText}）</span>` : ""}
+      </span>
+      <button id="clearRouteStepsBtn" type="button" class="text-[11px] font-bold text-slate-500 hover:text-slate-800 px-1.5 py-0.5">
+        終了
+      </button>
+    </div>
+    ${metaLine ? `<p class="text-[11px] font-bold text-indigo-800">${metaLine}</p>` : ""}
+    <div class="bg-white/90 rounded-xl p-2.5 border border-indigo-100 space-y-1">
+      <p class="font-extrabold text-slate-900">${step.title}</p>
+      <p class="text-xs text-slate-700 leading-relaxed">${step.detail}</p>
+    </div>
+    <div class="flex items-center gap-2">
+      <button id="prevRouteStepBtn" type="button" ${
+        activeRouteIndex <= 0 ? "disabled" : ""
+      } class="px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-slate-700 font-bold text-xs disabled:opacity-40 cursor-pointer">
+        ← 前へ
+      </button>
+      <button id="repeatRouteStepBtn" type="button" class="px-3 py-1.5 rounded-xl bg-white border border-indigo-200 text-indigo-800 font-bold text-xs cursor-pointer">
+        🔊 案内を聞く
+      </button>
+      <button id="nextRouteStepBtn" type="button" class="flex-1 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold text-xs cursor-pointer">
+        ${isLast ? "🎉 到着・案内完了" : "次の乗り継ぎ・手順へ →"}
+      </button>
+    </div>
+  `;
+
+  $("prevRouteStepBtn").onclick = () => window.prevRouteStep();
+  $("repeatRouteStepBtn").onclick = () => window.speakCurrentRouteStep();
+  $("nextRouteStepBtn").onclick = () => window.nextRouteStep();
+  $("clearRouteStepsBtn").onclick = () => window.clearRouteSteps();
+}
+
+window.speakCurrentRouteStep = () => {
+  if (!activeRouteSteps.length) return;
+  const step = activeRouteSteps[activeRouteIndex] || activeRouteSteps[0];
+  const spoken =
+    step.speech ||
+    `ステップ${activeRouteIndex + 1}、${step.title}。${step.detail}`;
+  speechScript = spoken;
+  setCharacterState("speaking", `${step.title}：${step.detail}`);
+  sayShortPhrase(spoken, false);
+};
+
+window.setRouteSteps = (routePlanOrSteps, autoSpeak = true) => {
+  const steps = Array.isArray(routePlanOrSteps)
+    ? routePlanOrSteps
+    : Array.isArray(routePlanOrSteps?.steps)
+      ? routePlanOrSteps.steps
+      : [];
+
+  if (!steps.length) return;
+
+  activeRouteSteps = steps;
+  activeRouteIndex = 0;
+  activeRouteMeta =
+    routePlanOrSteps && !Array.isArray(routePlanOrSteps)
+      ? {
+          origin: routePlanOrSteps.origin || "",
+          destination: routePlanOrSteps.destination || "",
+          totalDurationText: routePlanOrSteps.totalDurationText || "",
+          fareText: routePlanOrSteps.fareText || "",
+          summary: routePlanOrSteps.summary || "",
+        }
+      : null;
+
+  renderRouteStepPanel();
+  const first = activeRouteSteps[0];
+  const bubble = `【ステップ1/${activeRouteSteps.length}】${first.title}：${first.detail}`;
+  setCharacterState("speaking", bubble);
+  if (autoSpeak && currentMode === "voice") {
+    sayShortPhrase(first.speech || `${first.title}。${first.detail}`, false);
+  }
+};
+
+window.nextRouteStep = () => {
+  if (!activeRouteSteps.length) return;
+  if (activeRouteIndex < activeRouteSteps.length - 1) {
+    activeRouteIndex += 1;
+    renderRouteStepPanel();
+    const step = activeRouteSteps[activeRouteIndex];
+    const bubble = `【ステップ${activeRouteIndex + 1}/${activeRouteSteps.length}】${step.title}：${step.detail}`;
+    setCharacterState("speaking", bubble);
+    if (currentMode === "voice") {
+      sayShortPhrase(step.speech || `${step.title}。${step.detail}`, false);
+    }
+  } else {
+    const dest = activeRouteMeta?.destination || "目的地";
+    const doneMsg = `${dest}までの案内は一通り終わったのじゃ。気をつけて向かうがよいぞ。`;
+    setCharacterState("happy", doneMsg);
+    if (currentMode === "voice") {
+      sayShortPhrase(doneMsg, false);
+    }
+  }
+};
+
+window.prevRouteStep = () => {
+  if (!activeRouteSteps.length || activeRouteIndex <= 0) return;
+  activeRouteIndex -= 1;
+  renderRouteStepPanel();
+  const step = activeRouteSteps[activeRouteIndex];
+  const bubble = `【ステップ${activeRouteIndex + 1}/${activeRouteSteps.length}】${step.title}：${step.detail}`;
+  setCharacterState("speaking", bubble);
+  if (currentMode === "voice") {
+    sayShortPhrase(step.speech || `${step.title}。${step.detail}`, false);
+  }
+};
+
+window.clearRouteSteps = () => {
+  activeRouteSteps = [];
+  activeRouteIndex = 0;
+  activeRouteMeta = null;
+  window.__stepNavActive = false;
+  window.__currentStepIndex = 0;
+  const panel = $("routeStepGuidePanel");
+  if (panel) panel.remove();
+  setCharacterState("idle", "経路案内を終了したのじゃ。また行き先を教えておくれ。");
+};
+
+window.handleServerRoutePlan = (data) => {
+  if (data && data.routePlan && Array.isArray(data.routePlan.steps) && data.routePlan.steps.length) {
+    window.setRouteSteps(data.routePlan, true);
+    return true;
+  }
+  return false;
+};
 
 function hasExistingTransparency(data) {
   for (let i = 3; i < data.length; i += 4) {
