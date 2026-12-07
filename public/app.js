@@ -45,7 +45,7 @@ let animRafId = null;
 let animStateKey = "idle";
 let animFrameIndex = 0;
 let animLastStepTime = 0;
-let animStepDurationMs = 450;
+let animStepDurationMs = 300;
 
 const CHARACTER_PROFILES = {
   robo: {
@@ -98,41 +98,65 @@ const CHARACTER_PROFILES = {
     inbetweenCols: 4,
     inbetweenRows: 2,
     inbetweenInsetRatio: 0.015,
-    sources: ["./koiai.png", "./koi_3.jpg", "./koi_2.jpg", "./koi.png", "./koi.jpg"],
+    sources: [
+      "./koiai.png",
+      "./koiai.jpg",
+      "./koi_3.jpg",
+      "./koi_2.jpg",
+      "./koi.png",
+      "./koi.jpg",
+    ],
     cols: 4,
     rows: 5,
     insetRatio: 0.025,
     frames: {
       idle: [
-        { sheet: "inbetween", col: 1, row: 0 },
-        { sheet: "inbetween", col: 2, row: 0 },
-        { sheet: "inbetween", col: 3, row: 0 },
-        { sheet: "inbetween", col: 2, row: 0 },
-      ],
-      speaking: [
-        { sheet: "inbetween", col: 0, row: 1 },
-        { sheet: "inbetween", col: 1, row: 1 },
-        { sheet: "inbetween", col: 3, row: 1 },
-        { sheet: "inbetween", col: 1, row: 1 },
-      ],
-      thinking: [
         { sheet: "main", col: 0, row: 1 },
         { sheet: "main", col: 1, row: 1 },
+        { sheet: "main", col: 0, row: 2 },
+        { sheet: "main", col: 2, row: 1 },
+        { sheet: "main", col: 1, row: 2 },
+        { sheet: "main", col: 3, row: 1 },
+        { sheet: "main", col: 2, row: 2 },
+        { sheet: "main", col: 0, row: 0 },
+        { sheet: "main", col: 1, row: 1 },
+        { sheet: "main", col: 0, row: 3 },
+        { sheet: "main", col: 3, row: 2 },
+        { sheet: "main", col: 1, row: 4 },
+      ],
+      speaking: [
+        { sheet: "main", col: 0, row: 2 },
+        { sheet: "main", col: 1, row: 2 },
+        { sheet: "main", col: 2, row: 2 },
+        { sheet: "main", col: 3, row: 2 },
+        { sheet: "main", col: 0, row: 0 },
+        { sheet: "main", col: 1, row: 0 },
+        { sheet: "main", col: 0, row: 3 },
+        { sheet: "main", col: 1, row: 3 },
+      ],
+      thinking: [
         { sheet: "main", col: 2, row: 1 },
         { sheet: "main", col: 3, row: 1 },
+        { sheet: "main", col: 1, row: 4 },
+        { sheet: "main", col: 2, row: 4 },
+        { sheet: "main", col: 0, row: 4 },
       ],
       listening: [
+        { sheet: "main", col: 0, row: 1 },
+        { sheet: "main", col: 2, row: 1 },
+        { sheet: "main", col: 0, row: 2 },
+        { sheet: "main", col: 3, row: 1 },
+      ],
+      happy: [
         { sheet: "main", col: 0, row: 3 },
         { sheet: "main", col: 1, row: 3 },
         { sheet: "main", col: 2, row: 3 },
-      ],
-      happy: [
-        { sheet: "inbetween", col: 2, row: 1 },
-        { sheet: "main", col: 1, row: 3 },
-        { sheet: "main", col: 2, row: 3 },
         { sheet: "main", col: 3, row: 3 },
+        { sheet: "main", col: 2, row: 0 },
+        { sheet: "main", col: 3, row: 0 },
       ],
       error: [
+        { sheet: "main", col: 0, row: 4 },
         { sheet: "main", col: 1, row: 4 },
         { sheet: "main", col: 2, row: 4 },
         { sheet: "main", col: 3, row: 4 },
@@ -175,7 +199,10 @@ const MODE_BADGE = {
 
 function isBusStopQuery(text) {
   const s = String(text || "").trim();
-  return /(バス停|停留所|路線バス|コミュニティバス|バス)/.test(s) && !/(電車|地下鉄|新幹線|駅)/.test(s);
+  return (
+    /(バス停|停留所|路線バス|コミュニティバス|バス)/.test(s) &&
+    !/(電車|地下鉄|新幹線|駅)/.test(s)
+  );
 }
 
 function getApiHeaders() {
@@ -748,7 +775,8 @@ function drawStaticFrameToContainer(containerEl, frameItem) {
 }
 
 function renderAllStaticPreviews() {
-  const firstFrame = getCharProfile().frames.idle?.[0] || { sheet: "main", col: 0, row: 0 };
+  const firstFrame =
+    getCharProfile().frames.idle?.[0] || { sheet: "main", col: 0, row: 1 };
   document.querySelectorAll(".stand-loading, .stand-mini").forEach((el) => {
     drawStaticFrameToContainer(el, firstFrame);
   });
@@ -878,7 +906,9 @@ function startSmoothFrameLoop(framesList, stepMs, stateKey) {
     }
     if (
       replySprite &&
-      (animStateKey === "idle" || animStateKey === "speaking" || animStateKey === "happy")
+      (animStateKey === "idle" ||
+        animStateKey === "speaking" ||
+        animStateKey === "happy")
     ) {
       renderSmoothSpriteFrame(replySprite, currFrame, nowMs, animStateKey);
     }
@@ -890,7 +920,8 @@ function startSmoothFrameLoop(framesList, stepMs, stateKey) {
 }
 
 function startIdleAnimation() {
-  startSmoothFrameLoop(getCharProfile().frames.idle, 460, "idle");
+  const stepMs = currentCharId === "koi" ? 300 : 460;
+  startSmoothFrameLoop(getCharProfile().frames.idle, stepMs, "idle");
 }
 
 function switchScreen(mode) {
@@ -928,10 +959,20 @@ function setCharacterState(state, bubbleText) {
   const profile = getCharProfile();
 
   if (avatar) {
-    avatar.classList.remove("char-idle", "char-listening", "char-speaking", "char-happy");
+    avatar.classList.remove(
+      "char-idle",
+      "char-listening",
+      "char-speaking",
+      "char-happy"
+    );
   }
   if (replyAvatar) {
-    replyAvatar.classList.remove("char-idle", "char-listening", "char-speaking", "char-happy");
+    replyAvatar.classList.remove(
+      "char-idle",
+      "char-listening",
+      "char-speaking",
+      "char-happy"
+    );
   }
 
   if (state === "listening") {
@@ -939,7 +980,8 @@ function setCharacterState(state, bubbleText) {
     startSmoothFrameLoop(profile.frames.listening, 380, "listening");
     if (badge) {
       badge.textContent = "👂 聞き取り中";
-      badge.className = "text-[10px] font-bold px-2.5 py-1 rounded-full bg-indigo-100 text-indigo-700";
+      badge.className =
+        "text-[10px] font-bold px-2.5 py-1 rounded-full bg-indigo-100 text-indigo-700";
     }
   } else if (state === "speaking") {
     if (avatar) avatar.classList.add("char-speaking");
@@ -947,14 +989,16 @@ function setCharacterState(state, bubbleText) {
     startSmoothFrameLoop(profile.frames.speaking, 240, "speaking");
     if (badge) {
       badge.textContent = "💬 お話し中";
-      badge.className = "text-[10px] font-bold px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-700";
+      badge.className =
+        "text-[10px] font-bold px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-700";
     }
   } else if (state === "thinking") {
     if (avatar) avatar.classList.add("char-idle");
     startSmoothFrameLoop(profile.frames.thinking, 400, "thinking");
     if (badge) {
       badge.textContent = "🔍 考え中";
-      badge.className = "text-[10px] font-bold px-2.5 py-1 rounded-full bg-amber-100 text-amber-800";
+      badge.className =
+        "text-[10px] font-bold px-2.5 py-1 rounded-full bg-amber-100 text-amber-800";
     }
   } else if (state === "happy") {
     if (avatar) avatar.classList.add("char-happy");
@@ -966,21 +1010,25 @@ function setCharacterState(state, bubbleText) {
     );
     if (badge) {
       badge.textContent = "✨ 到着・完了！";
-      badge.className = "text-[10px] font-bold px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800";
+      badge.className =
+        "text-[10px] font-bold px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800";
     }
   } else if (state === "error") {
     if (avatar) avatar.classList.add("char-idle");
     startSmoothFrameLoop(profile.frames.error, 420, "error");
     if (badge) {
       badge.textContent = "⚠️ エラー";
-      badge.className = "text-[10px] font-bold px-2.5 py-1 rounded-full bg-rose-100 text-rose-700";
+      badge.className =
+        "text-[10px] font-bold px-2.5 py-1 rounded-full bg-rose-100 text-rose-700";
     }
   } else {
     if (avatar) avatar.classList.add("char-idle");
     if (replyAvatar) replyAvatar.classList.add("char-idle");
     startIdleAnimation();
     if (badge) {
-      badge.textContent = stepNavActive ? `🧭 ステップ${currentStepIndex + 1}` : "待機中";
+      badge.textContent = stepNavActive
+        ? `🧭 ステップ${currentStepIndex + 1}`
+        : "待機中";
       badge.className = stepNavActive
         ? "text-[10px] font-bold px-2.5 py-1 rounded-full bg-indigo-100 text-indigo-800"
         : "text-[10px] font-bold px-2.5 py-1 rounded-full bg-sky-100 text-sky-700";
@@ -995,7 +1043,8 @@ function setCharacterState(state, bubbleText) {
 function updateSettingsSummary() {
   const charLabel = currentCharId === "koi" ? "🐟 コイロボ" : "🤖 ナビロボ";
   const flightLabel = searchSettings.includeFlight ? "✈️ 使う" : "🚫 使わない";
-  const prefLabel = searchSettings.preference === "shortest" ? "⚡ 一番早い" : "💴 一番安い";
+  const prefLabel =
+    searchSettings.preference === "shortest" ? "⚡ 一番早い" : "💴 一番安い";
   const text = `${charLabel} ／ ${flightLabel} ／ ${prefLabel}`;
   if ($("settingsSummaryVoice")) $("settingsSummaryVoice").textContent = text;
   if ($("settingsSummaryInput")) $("settingsSummaryInput").textContent = text;
@@ -1008,13 +1057,17 @@ function syncHandsFree(enabled) {
   if ($("modalHandsFree")) $("modalHandsFree").checked = handsFreeEnabled;
 }
 
-if ($("handsFreeToggle")) $("handsFreeToggle").onchange = (e) => syncHandsFree(e.target.checked);
-if ($("modalHandsFree")) $("modalHandsFree").onchange = (e) => syncHandsFree(e.target.checked);
+if ($("handsFreeToggle"))
+  $("handsFreeToggle").onchange = (e) => syncHandsFree(e.target.checked);
+if ($("modalHandsFree"))
+  $("modalHandsFree").onchange = (e) => syncHandsFree(e.target.checked);
 
 function openSettingsModal() {
   updateSubscriptionUI();
   const flightEl = document.querySelector(
-    `input[name="modalFlightOption"][value="${searchSettings.includeFlight ? "yes" : "no"}"]`
+    `input[name="modalFlightOption"][value="${
+      searchSettings.includeFlight ? "yes" : "no"
+    }"]`
   );
   const prefEl = document.querySelector(
     `input[name="modalPreference"][value="${searchSettings.preference}"]`
@@ -1034,15 +1087,23 @@ function closeSettingsModal() {
 }
 
 if ($("openSettingsBtn")) $("openSettingsBtn").onclick = openSettingsModal;
-if ($("openSettingsInlineBtn")) $("openSettingsInlineBtn").onclick = openSettingsModal;
+if ($("openSettingsInlineBtn"))
+  $("openSettingsInlineBtn").onclick = openSettingsModal;
 if ($("closeSettingsBtn")) $("closeSettingsBtn").onclick = closeSettingsModal;
 
 if ($("saveSettingsBtn")) {
   $("saveSettingsBtn").onclick = () => {
-    const flightChecked = document.querySelector('input[name="modalFlightOption"]:checked');
-    const prefChecked = document.querySelector('input[name="modalPreference"]:checked');
-    const charChecked = document.querySelector('input[name="modalCharacter"]:checked');
-    if (flightChecked) searchSettings.includeFlight = flightChecked.value === "yes";
+    const flightChecked = document.querySelector(
+      'input[name="modalFlightOption"]:checked'
+    );
+    const prefChecked = document.querySelector(
+      'input[name="modalPreference"]:checked'
+    );
+    const charChecked = document.querySelector(
+      'input[name="modalCharacter"]:checked'
+    );
+    if (flightChecked)
+      searchSettings.includeFlight = flightChecked.value === "yes";
     if (prefChecked) searchSettings.preference = prefChecked.value;
     if ($("modalHandsFree")) syncHandsFree($("modalHandsFree").checked);
 
@@ -1072,7 +1133,8 @@ function stopSpeech() {
   isSpeaking = false;
   lastSpokenPhrase = "";
   if ($("speakBtn")) $("speakBtn").textContent = "🔊 読み上げ";
-  if ($("speakingIndicator")) $("speakingIndicator").classList.replace("flex", "hidden");
+  if ($("speakingIndicator"))
+    $("speakingIndicator").classList.replace("flex", "hidden");
   if (!isListening) setCharacterState("idle");
 }
 
@@ -1081,7 +1143,8 @@ function speakGuide() {
   sayShortPhrase(speechScript, handsFreeEnabled || stepNavActive);
 }
 
-if ($("speakBtn")) $("speakBtn").onclick = () => (isSpeaking ? stopSpeech() : speakGuide());
+if ($("speakBtn"))
+  $("speakBtn").onclick = () => (isSpeaking ? stopSpeech() : speakGuide());
 
 async function reverseGeocode(lat, lng) {
   const fetchJson = async (url) => {
@@ -1126,7 +1189,8 @@ function fetchGpsOrigin() {
   return new Promise((resolve) => {
     if (!navigator.geolocation) {
       if ($("gpsStatus")) {
-        $("gpsStatus").textContent = "このブラウザは位置情報（GPS）に未対応です。";
+        $("gpsStatus").textContent =
+          "このブラウザは位置情報（GPS）に未対応です。";
         $("gpsStatus").className = "text-xs text-rose-600 font-medium mt-1 block";
       }
       return resolve(false);
@@ -1249,7 +1313,8 @@ async function fetchNearbyStops(lat, lng, radiusMeters = 1500) {
     if (!res.ok) return { currentTimeJst: "", stations: [], busStops: [] };
     const data = await res.json();
     const parsed = {
-      currentTimeJst: typeof data.currentTimeJst === "string" ? data.currentTimeJst : "",
+      currentTimeJst:
+        typeof data.currentTimeJst === "string" ? data.currentTimeJst : "",
       stations: Array.isArray(data.stations) ? data.stations.slice(0, 1) : [],
       busStops: Array.isArray(data.busStops) ? data.busStops.slice(0, 1) : [],
     };
@@ -1296,20 +1361,26 @@ async function renderRouteMapBox(target) {
   if ($("resultContainer")) $("resultContainer").classList.remove("hidden");
 
   const stop = target.stop;
-  const hasOrigin = Array.isArray(target.originLatLng) && target.originLatLng.length === 2;
+  const hasOrigin =
+    Array.isArray(target.originLatLng) && target.originLatLng.length === 2;
   const hasDest = typeof stop.lat === "number" && typeof stop.lng === "number";
 
   const leadText = `うむ、一番近い${stop.name}までのルート地図を表示したぞ。徒歩約${stop.walkMinutes}分（約${stop.distanceMeters}m）じゃ。`;
   if ($("aiReplyLead")) $("aiReplyLead").textContent = leadText;
   speechScript = `一番近い${stop.name}までの地図を出したぞ。徒歩約${stop.walkMinutes}分じゃ。`;
-  setCharacterState("happy", `${stop.name}までの地図じゃ。気をつけて向かうがよい。`);
+  setCharacterState(
+    "happy",
+    `${stop.name}までの地図じゃ。気をつけて向かうがよい。`
+  );
 
   if ($("aiReplyHighlights")) {
     $("aiReplyHighlights").innerHTML = `
       <div class="bg-white border-2 border-sky-200 rounded-2xl p-3 space-y-2.5">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <span class="font-extrabold text-slate-900 text-xs sm:text-sm">
-            🗺️ ${target.kind === "bus_stop" ? "🚌" : "🚉"} ${stop.name} までのルート地図
+            🗺️ ${target.kind === "bus_stop" ? "🚌" : "🚉"} ${
+      stop.name
+    } までのルート地図
           </span>
           <span class="text-xs font-extrabold text-sky-700">
             徒歩約${stop.walkMinutes}分（${stop.distanceMeters}m）
@@ -1366,7 +1437,9 @@ async function renderRouteMapBox(target) {
     if (hasDest) {
       L.marker([stop.lat, stop.lng])
         .addTo(map)
-        .bindPopup(`${target.kind === "bus_stop" ? "🚌" : "🚉"} ${stop.name}`);
+        .bindPopup(
+          `${target.kind === "bus_stop" ? "🚌" : "🚉"} ${stop.name}`
+        );
     }
 
     if (hasOrigin && hasDest) {
@@ -1396,7 +1469,8 @@ window.confirmShowPendingMap = async (shouldShow) => {
   pendingMapTarget = null;
 
   if (!shouldShow) {
-    const msg = "うむ、地図は出さぬことにしたぞ。他に知りたいことがあれば申すがよい。";
+    const msg =
+      "うむ、地図は出さぬことにしたぞ。他に知りたいことがあれば申すがよい。";
     if ($("aiReplyHighlights")) $("aiReplyHighlights").innerHTML = "";
     speechScript = msg;
     setCharacterState("idle", msg);
@@ -1412,12 +1486,19 @@ window.confirmShowPendingMap = async (shouldShow) => {
 
 function isGoingToNearbyStationOrBus(text) {
   const s = text.trim();
-  const asksGo = /(行きたい|いってみたい|向かいたい|行く|いこう|たどり着きたい|着きたい|案内)/.test(s);
+  const asksGo =
+    /(行きたい|いってみたい|向かいたい|行く|いこう|たどり着きたい|着きたい|案内)/.test(
+      s
+    );
   const asksStation = /(駅)/.test(s);
   const asksBus = /(バス停|停留所|バス)/.test(s);
-  const asksNearby = /(近く|ちかく|最寄り|もより|一番近い|いちばん近い|周辺|付近)/.test(s);
+  const asksNearby =
+    /(近く|ちかく|最寄り|もより|一番近い|いちばん近い|周辺|付近)/.test(s);
 
-  return (asksGo && (asksStation || asksBus)) || (asksNearby && asksGo && (asksStation || asksBus));
+  return (
+    (asksGo && (asksStation || asksBus)) ||
+    (asksNearby && asksGo && (asksStation || asksBus))
+  );
 }
 
 function isMapConfirmationReply(text) {
@@ -1432,7 +1513,9 @@ function isMapConfirmationReply(text) {
     return true;
   }
   if (
-    /^(いいえ|いや|いらない|不要|だめ|やめとく|やめる|結構|けっこう)/.test(s) ||
+    /^(いいえ|いや|いらない|不要|だめ|やめとく|やめる|結構|けっこう)/.test(
+      s
+    ) ||
     /(いらない|不要|出さなくていい|見せなくていい)/.test(s)
   ) {
     return false;
@@ -1460,7 +1543,11 @@ async function handleNearbyDestinationRequest(spokenText) {
 
   let nearbyData = { currentTimeJst: "", stations: [], busStops: [] };
   if (originCoords) {
-    nearbyData = await fetchNearbyStops(originCoords[0], originCoords[1], 1500);
+    nearbyData = await fetchNearbyStops(
+      originCoords[0],
+      originCoords[1],
+      1500
+    );
   }
 
   recordServiceUsage(undefined);
@@ -1476,7 +1563,8 @@ async function handleNearbyDestinationRequest(spokenText) {
       : "ふむ、近くに駅が見つからぬようじゃ。別の場所からも探せるぞ。";
     if ($("emptyState")) $("emptyState").classList.add("hidden");
     if ($("resultContainer")) $("resultContainer").classList.remove("hidden");
-    if ($("userQueryBubble")) $("userQueryBubble").textContent = `「${spokenText}」`;
+    if ($("userQueryBubble"))
+      $("userQueryBubble").textContent = `「${spokenText}」`;
     if ($("aiReplyLead")) $("aiReplyLead").textContent = msg;
     if ($("aiReplyHighlights")) $("aiReplyHighlights").innerHTML = "";
     speechScript = msg;
@@ -1535,7 +1623,8 @@ function renderNearbyStopsBox(spokenText, reply, nearbyData, destText) {
     if ($("emptyState")) $("emptyState").classList.add("hidden");
     if ($("errorState")) $("errorState").classList.add("hidden");
     if ($("resultContainer")) $("resultContainer").classList.remove("hidden");
-    if ($("userQueryBubble")) $("userQueryBubble").textContent = `「${spokenText}」`;
+    if ($("userQueryBubble"))
+      $("userQueryBubble").textContent = `「${spokenText}」`;
 
     if (!nearestBus) {
       const emptyBusMsg =
@@ -1626,7 +1715,11 @@ function renderNearbyStopsBox(spokenText, reply, nearbyData, destText) {
           <p class="text-[11px] text-slate-600">
             乗り場着見込み <strong class="text-slate-800">${
               nearestStation.estimatedArrivalTimeJst
-            }</strong>${deps ? ` ／ 間に合う発車目安: <strong class="text-sky-800">${deps}</strong>` : ""}
+            }</strong>${
+              deps
+                ? ` ／ 間に合う発車目安: <strong class="text-sky-800">${deps}</strong>`
+                : ""
+            }
           </p>
         </div>`;
       })()
@@ -1651,7 +1744,11 @@ function renderNearbyStopsBox(spokenText, reply, nearbyData, destText) {
           <p class="text-[11px] text-slate-600">
             バス停着見込み <strong class="text-slate-800">${
               nearestBus.estimatedArrivalTimeJst
-            }</strong>${deps ? ` ／ 間に合う発車目安: <strong class="text-amber-800">${deps}</strong>` : ""}
+            }</strong>${
+              deps
+                ? ` ／ 間に合う発車目安: <strong class="text-amber-800">${deps}</strong>`
+                : ""
+            }
           </p>
         </div>`;
       })()
@@ -1716,7 +1813,10 @@ function isArrivalReport(text) {
   return (
     /^(着いた|ついた|到着|着きました|つきました|次へ|次の|おわった|終わった|着いたよ|ついたよ|着いたぞ|おっけい|OK)$/i.test(
       text.trim()
-    ) || /(着いたよ|ついたよ|着いたぞ|到着した|つきました|次に行って|次に進む)/.test(text)
+    ) ||
+    /(着いたよ|ついたよ|着いたぞ|到着した|つきました|次に行って|次に進む)/.test(
+      text
+    )
   );
 }
 
@@ -1731,7 +1831,10 @@ function extractDestinationFromNearbyQuery(text) {
   );
   if (!m || !m[1]) return "";
   return m[1]
-    .replace(/^(近くの|ちかくの|最寄りの|もよりの|一番近い|いちばん近い|駅|バス|バス停|電車|路線)\s*/g, "")
+    .replace(
+      /^(近くの|ちかくの|最寄りの|もよりの|一番近い|いちばん近い|駅|バス|バス停|電車|路線)\s*/g,
+      ""
+    )
     .trim();
 }
 
@@ -1741,14 +1844,18 @@ function isNearbyOrInfoQuestion(text) {
     return true;
   }
   const asksNearby =
-    /(近くの|ちかくの|最寄りの|もよりの|周辺の|付近の|一番近い|いちばん近い)/.test(s);
-  const asksTransitStop = /(駅|バス|バス停|停留所|乗り場|のりば|電車|路線|何時)/.test(s);
+    /(近くの|ちかくの|最寄りの|もよりの|周辺の|付近の|一番近い|いちばん近い)/.test(
+      s
+    );
+  const asksTransitStop =
+    /(駅|バス|バス停|停留所|乗り場|のりば|電車|路線|何時)/.test(s);
   const asksWhere =
     /(どこ|どれ|何駅|なにえき|何番|教えて|おしえて|ある？|ありますか|知りたい|乗れる|行ける|行きたい)/.test(
       s
     );
   const asksPriceOnly =
-    /(いくら|料金|運賃|値段|金額)/.test(s) && !/(まで|へ行く|に行く|ルート|経路)/.test(s);
+    /(いくら|料金|運賃|値段|金額)/.test(s) &&
+    !/(まで|へ行く|に行く|ルート|経路)/.test(s);
 
   return (
     asksPriceOnly ||
@@ -1799,7 +1906,8 @@ async function handleCasualConversation(spokenText) {
 
   const mapConfirm = isMapConfirmationReply(spokenText);
   if (mapConfirm !== null) {
-    if ($("userQueryBubble")) $("userQueryBubble").textContent = `「${spokenText}」`;
+    if ($("userQueryBubble"))
+      $("userQueryBubble").textContent = `「${spokenText}」`;
     await window.confirmShowPendingMap(mapConfirm);
     return;
   }
@@ -1833,7 +1941,11 @@ async function handleCasualConversation(spokenText) {
       await fetchGpsOrigin();
     }
     if (originCoords) {
-      nearbyData = await fetchNearbyStops(originCoords[0], originCoords[1], 1500);
+      nearbyData = await fetchNearbyStops(
+        originCoords[0],
+        originCoords[1],
+        1500
+      );
     }
   }
 
@@ -1910,7 +2022,8 @@ async function handleCasualConversation(spokenText) {
     setCharacterState("idle", reply);
 
     if ($("resultContainer") && !$("resultContainer").classList.contains("hidden")) {
-      if ($("userQueryBubble")) $("userQueryBubble").textContent = `「${spokenText}」`;
+      if ($("userQueryBubble"))
+        $("userQueryBubble").textContent = `「${spokenText}」`;
       if ($("aiReplyLead")) $("aiReplyLead").textContent = reply;
     }
 
@@ -1922,7 +2035,8 @@ async function handleCasualConversation(spokenText) {
       sayShortPhrase(speechScript, handsFreeEnabled);
     }
   } catch {
-    const fallback = "ふむ、うまく繋がらなかったようじゃ。もう一度話しかけるがよい。";
+    const fallback =
+      "ふむ、うまく繋がらなかったようじゃ。もう一度話しかけるがよい。";
     speechScript = fallback;
     setCharacterState("error", fallback);
     if (currentMode === "voice") {
@@ -1933,9 +2047,8 @@ async function handleCasualConversation(spokenText) {
 
 function parseVoice(text) {
   const s = text.replace(/[？?！!。、]/g, " ").trim();
-  let useGps = /(今いるところ|いまいるところ|現在地|ここから|今いる場所|ここ)/.test(
-    s
-  );
+  let useGps =
+    /(今いるところ|いまいるところ|現在地|ここから|今いる場所|ここ)/.test(s);
   let from = "";
   let to = "";
   let transportHint = "";
@@ -1964,7 +2077,8 @@ function parseVoice(text) {
     transportHint = "飛行機利用";
   }
 
-  if (/(安い|安く|最安|節約|一番安い)/.test(s)) searchSettings.preference = "cheapest";
+  if (/(安い|安く|最安|節約|一番安い)/.test(s))
+    searchSettings.preference = "cheapest";
   else if (/(最短|早い|早く|速い|速く|一番早い)/.test(s))
     searchSettings.preference = "shortest";
 
@@ -1980,7 +2094,10 @@ function parseVoice(text) {
       from = m[1].trim();
     }
     to = m[2]
-      .replace(/(?:に行くのを|にいくのを|を手伝って|案内して|に変えて|に変更|いくら).*/, "")
+      .replace(
+        /(?:に行くのを|にいくのを|を手伝って|案内して|に変えて|に変更|いくら).*/,
+        ""
+      )
       .trim();
   } else if (mFromOnly && mFromOnly[1]) {
     const rawFrom = mFromOnly[1].trim();
@@ -2003,8 +2120,14 @@ function parseVoice(text) {
         .trim();
     } else if (mTo) {
       const candidateTo = mTo[1]
-        .replace(/^(今いるところ|いまいるところ|現在地|ここ|やっぱり|じゃあ)\s*/g, "")
-        .replace(/(?:に行くのを|にいくのを|を手伝って|案内して|に変えて|に変更).*/, "")
+        .replace(
+          /^(今いるところ|いまいるところ|現在地|ここ|やっぱり|じゃあ)\s*/g,
+          ""
+        )
+        .replace(
+          /(?:に行くのを|にいくのを|を手伝って|案内して|に変えて|に変更).*/,
+          ""
+        )
         .trim();
       if (
         !/^(バス|電車|でんしゃ|新幹線|しんかんせん|地下鉄|徒歩|あるき|飛行機|近く|ちかく|最寄り|一番近い|コイ|鯉|ナビロボ)$/.test(
@@ -2064,13 +2187,21 @@ function presentStep(stepIndex, shouldSpeakNow) {
 
   const displayLead = isFirst
     ? `第一の歩（全${total}行程・料金目安 ${fareFormatted}）：まずは一番近い${leg.alightAt}へ徒歩（約${leg.durationMinutes}分）で向かうのじゃ。`
-    : `第${stepIndex + 1}の歩（全${total}行程・料金目安 ${fareFormatted}）：${leg.lineName}にて${leg.boardAt}より${leg.alightAt}まで（約${leg.durationMinutes}分）進むのじゃ。`;
+    : `第${stepIndex + 1}の歩（全${total}行程・料金目安 ${fareFormatted}）：${
+        leg.lineName
+      }にて${leg.boardAt}より${leg.alightAt}まで（約${
+        leg.durationMinutes
+      }分）進むのじゃ。`;
 
   const shortSpeech = isFirst
-    ? `まずは一番近い${leg.alightAt}へ徒歩約${leg.durationMinutes}分じゃ。料金目安は約${Number(
+    ? `まずは一番近い${leg.alightAt}へ徒歩約${
+        leg.durationMinutes
+      }分じゃ。料金目安は約${Number(
         route.fareYen || 0
       ).toLocaleString()}円。着いたら知らせるがよい。`
-    : `次は${leg.lineName}で${leg.alightAt}まで約${leg.durationMinutes}分じゃ。料金目安は約${Number(
+    : `次は${leg.lineName}で${leg.alightAt}まで約${
+        leg.durationMinutes
+      }分じゃ。料金目安は約${Number(
         route.fareYen || 0
       ).toLocaleString()}円であるぞ。`;
 
@@ -2084,14 +2215,26 @@ function presentStep(stepIndex, shouldSpeakNow) {
       <div class="bg-white border-2 border-indigo-200 rounded-2xl p-3 text-xs sm:text-sm text-slate-800 space-y-1.5">
         <div class="flex items-center justify-between">
           <span class="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 font-extrabold text-[11px]">
-            ステップ ${stepIndex + 1} / ${total}${isLast ? "（最終区間）" : ""}
+            ステップ ${stepIndex + 1} / ${total}${
+      isLast ? "（最終区間）" : ""
+    }
           </span>
-          <span class="text-xs font-extrabold text-emerald-700">料金目安 ${fareFormatted} ／ 約${leg.durationMinutes}分</span>
+          <span class="text-xs font-extrabold text-emerald-700">料金目安 ${fareFormatted} ／ 約${
+      leg.durationMinutes
+    }分</span>
         </div>
         <p class="font-extrabold text-slate-900 text-sm">${leg.lineName}</p>
-        <p><span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-900 font-bold text-[11px] mr-1.5">行く・乗る</span>${leg.boardAt}</p>
-        <p><span class="px-1.5 py-0.5 rounded bg-sky-100 text-sky-900 font-bold text-[11px] mr-1.5">ここまで</span>${leg.alightAt}</p>
-        ${leg.note ? `<p class="text-xs text-slate-600">💡 ${leg.note}</p>` : ""}
+        <p><span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-900 font-bold text-[11px] mr-1.5">行く・乗る</span>${
+          leg.boardAt
+        }</p>
+        <p><span class="px-1.5 py-0.5 rounded bg-sky-100 text-sky-900 font-bold text-[11px] mr-1.5">ここまで</span>${
+          leg.alightAt
+        }</p>
+        ${
+          leg.note
+            ? `<p class="text-xs text-slate-600">💡 ${leg.note}</p>`
+            : ""
+        }
         <p class="text-xs font-bold text-indigo-700 pt-1">🗣️ 着いたら「着いたぞ」、変えたい時は「〇〇に変えて」や「バスに変えて」と告げるがよい。</p>
       </div>
     `;
@@ -2123,7 +2266,8 @@ function setListening(active) {
       : "うむ、遠慮なく話しかけるがよい。";
     setCharacterState("listening", promptBubble);
     if ($("voiceBox")) $("voiceBox").classList.remove("hidden");
-    if ($("voiceStatus")) $("voiceStatus").textContent = "🎙️ 話しかけてください...";
+    if ($("voiceStatus"))
+      $("voiceStatus").textContent = "🎙️ 話しかけてください...";
     if ($("voiceText")) $("voiceText").textContent = "";
   } else if (!isSpeaking) {
     setCharacterState("idle");
@@ -2140,7 +2284,8 @@ function startVoice() {
   if (!SR) {
     if ($("voiceBox")) $("voiceBox").classList.remove("hidden");
     if ($("voiceStatus")) $("voiceStatus").textContent = "未対応ブラウザです";
-    if ($("voiceText")) $("voiceText").textContent = "Chrome や Safari をご利用ください。";
+    if ($("voiceText"))
+      $("voiceText").textContent = "Chrome や Safari をご利用ください。";
     setCharacterState(
       "error",
       "すまぬ、この器では音声の聞き取りがかなわぬようじゃ。"
@@ -2178,18 +2323,25 @@ function startVoice() {
   recognition.onerror = () => {
     setListening(false);
     if ($("voiceStatus")) {
-      $("voiceStatus").textContent = "聞き取れませんでした。もう一度話しかけてください。";
+      $("voiceStatus").textContent =
+        "聞き取れませんでした。もう一度話しかけてください。";
     }
-    setCharacterState("error", "ふむ、少し聞き取りづらかったようじゃ。もう一度申すがよい。");
+    setCharacterState(
+      "error",
+      "ふむ、少し聞き取りづらかったようじゃ。もう一度申すがよい。"
+    );
   };
   recognition.onend = async () => {
     setListening(false);
-    const spoken = (finalStr || ($("voiceText") ? $("voiceText").textContent : "")).trim();
+    const spoken = (
+      finalStr || ($("voiceText") ? $("voiceText").textContent : "")
+    ).trim();
     if (!spoken) return;
 
     const mapConfirm = isMapConfirmationReply(spoken);
     if (mapConfirm !== null) {
-      if ($("userQueryBubble")) $("userQueryBubble").textContent = `「${spoken}」`;
+      if ($("userQueryBubble"))
+        $("userQueryBubble").textContent = `「${spoken}」`;
       await window.confirmShowPendingMap(mapConfirm);
       return;
     }
@@ -2200,7 +2352,8 @@ function startVoice() {
     }
 
     if (stepNavActive && isArrivalReport(spoken)) {
-      if ($("userQueryBubble")) $("userQueryBubble").textContent = `「${spoken}」`;
+      if ($("userQueryBubble"))
+        $("userQueryBubble").textContent = `「${spoken}」`;
       presentStep(currentStepIndex + 1, true);
       return;
     }
@@ -2225,24 +2378,34 @@ function startVoice() {
     }
 
     if ($("voiceStatus")) {
-      $("voiceStatus").textContent = `${getCharProfile().name}が一番近い駅と料金を調べて案内中...`;
+      $("voiceStatus").textContent = `${
+        getCharProfile().name
+      }が一番近い駅と料金を調べて案内中...`;
     }
     const helpMode = isStepHelpRequest(spoken);
 
     if (changingMidway) {
       setCharacterState("thinking", "うむ、心得たぞ。条件を変えて調べ直そう。");
     } else {
-      setCharacterState("thinking", `うむ、「${spoken}」じゃな。駅と料金を調べておるぞ。`);
+      setCharacterState(
+        "thinking",
+        `うむ、「${spoken}」じゃな。駅と料金を調べておるぞ。`
+      );
     }
 
     if (p.to && $("destination")) $("destination").value = p.to;
 
-    if (p.useGps || (!changingMidway && !p.from && !($("origin") && $("origin").value.trim()))) {
+    if (
+      p.useGps ||
+      (!changingMidway && !p.from && !($("origin") && $("origin").value.trim()))
+    ) {
       await fetchGpsOrigin();
     }
 
     if ($("userNote")) {
-      $("userNote").value = p.transportHint ? `${spoken}（${p.transportHint}）` : spoken;
+      $("userNote").value = p.transportHint
+        ? `${spoken}（${p.transportHint}）`
+        : spoken;
     }
     stepNavActive = changingMidway || helpMode || true;
     currentStepIndex = 0;
@@ -2267,7 +2430,8 @@ function renderAgentReply(origin, destination, preference, shouldAutoSpeak) {
 
   if (!best) {
     stepNavActive = false;
-    const msg = "ふむ、適当な道筋が見つからぬようじゃ。別の場所を告げるがよい。";
+    const msg =
+      "ふむ、適当な道筋が見つからぬようじゃ。別の場所を告げるがよい。";
     if ($("aiReplyLead")) $("aiReplyLead").textContent = msg;
     if ($("aiReplyHighlights")) $("aiReplyHighlights").innerHTML = "";
     speechScript = msg;
@@ -2304,8 +2468,12 @@ function renderCards() {
                 idx + 1
               }</span>
               ${MODE_BADGE[l.mode] || MODE_BADGE.walk}
-              <span class="text-sm font-bold text-slate-900">${l.lineName}</span>
-              <span class="text-xs text-slate-500">(${l.durationMinutes}分)</span>
+              <span class="text-sm font-bold text-slate-900">${
+                l.lineName
+              }</span>
+              <span class="text-xs text-slate-500">(${
+                l.durationMinutes
+              }分)</span>
             </div>
             <div class="bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-xs sm:text-sm space-y-1.5">
               <div><span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-900 font-bold text-[11px] mr-1.5">乗車</span>${
@@ -2314,7 +2482,11 @@ function renderCards() {
               <div><span class="px-1.5 py-0.5 rounded bg-rose-100 text-rose-900 font-bold text-[11px] mr-1.5">下車</span>${
                 l.alightAt
               }</div>
-              ${l.note ? `<p class="text-xs text-slate-600">💡 ${l.note}</p>` : ""}
+              ${
+                l.note
+                  ? `<p class="text-xs text-slate-600">💡 ${l.note}</p>`
+                  : ""
+              }
             </div>
           </div>`
         )
@@ -2324,16 +2496,20 @@ function renderCards() {
         <div onclick="selectRoute('${
           r.routeId
         }')" class="cursor-pointer rounded-3xl p-4 sm:p-5 bg-white border-2 transition ${
-          isSel
-            ? "border-sky-500 shadow-md"
-            : "border-slate-200 hover:border-slate-300 shadow-sm"
-        }">
+        isSel
+          ? "border-sky-500 shadow-md"
+          : "border-slate-200 hover:border-slate-300 shadow-sm"
+      }">
           <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-3 pb-2.5 border-b border-slate-100">
             <div class="flex flex-wrap items-center gap-2">
               <span class="w-7 h-7 rounded-xl text-xs font-extrabold flex items-center justify-center ${
-                isBest ? "bg-sky-500 text-white" : "bg-slate-100 text-slate-700"
+                isBest
+                  ? "bg-sky-500 text-white"
+                  : "bg-slate-100 text-slate-700"
               }">${r.routeId}</span>
-              <span class="font-bold text-base text-slate-900">${r.summary}</span>
+              <span class="font-bold text-base text-slate-900">${
+                r.summary
+              }</span>
               ${
                 isBest
                   ? '<span class="text-xs font-bold px-2 py-0.5 rounded-full bg-sky-50 text-sky-700 border border-sky-200">おすすめ</span>'
@@ -2392,7 +2568,9 @@ if ($("searchForm")) {
 
     setCharacterState(
       "thinking",
-      `一番近い駅と料金目安を見極め、${destination || "目的地"}までの道筋を調べておるぞ。`
+      `一番近い駅と料金目安を見極め、${
+        destination || "目的地"
+      }までの道筋を調べておるぞ。`
     );
     if ($("emptyState")) $("emptyState").classList.add("hidden");
     if ($("errorState")) $("errorState").classList.add("hidden");
@@ -2403,7 +2581,11 @@ if ($("searchForm")) {
     try {
       let nearbyForSearch = cachedNearbyStops;
       if (!nearbyForSearch && originCoords) {
-        nearbyForSearch = await fetchNearbyStops(originCoords[0], originCoords[1], 1500);
+        nearbyForSearch = await fetchNearbyStops(
+          originCoords[0],
+          originCoords[1],
+          1500
+        );
       }
 
       const res = await fetch("/api/search", {
@@ -2437,7 +2619,8 @@ if ($("searchForm")) {
       candidates = data.candidates;
       bestId = data.bestRouteId;
       selectedId =
-        (candidates.find((c) => c.routeId === bestId) || candidates[0])?.routeId || "";
+        (candidates.find((c) => c.routeId === bestId) || candidates[0])
+          ?.routeId || "";
 
       renderAgentReply(origin, destination, preference, shouldSpeak);
       renderCards();
@@ -2453,9 +2636,15 @@ if ($("searchForm")) {
         $("errorState").textContent = "エラー: " + err.message;
         $("errorState").classList.remove("hidden");
       }
-      setCharacterState("error", "ふむ、少し支障が生じたようじゃ。もう一度試すがよい。");
+      setCharacterState(
+        "error",
+        "ふむ、少し支障が生じたようじゃ。もう一度試すがよい。"
+      );
       if (handsFreeEnabled && currentMode === "voice") {
-        sayShortPhrase("少し支障が生じたようじゃ。もう一度話しかけるがよい。", true);
+        sayShortPhrase(
+          "少し支障が生じたようじゃ。もう一度話しかけるがよい。",
+          true
+        );
       }
     } finally {
       if ($("submitBtn")) $("submitBtn").disabled = false;
