@@ -149,6 +149,15 @@ const MODE_BADGE = {
     '<span class="px-2 py-0.5 text-xs font-bold rounded bg-slate-100 text-slate-700 border border-slate-200">🚶 徒歩</span>',
 };
 
+function clearRouteState() {
+  candidates = [];
+  bestId = "";
+  selectedId = "";
+  stepNavActive = false;
+  currentStepIndex = 0;
+  if ($("routeCards")) $("routeCards").innerHTML = "";
+}
+
 function toElderSpeechStyle(text) {
   let s = String(text || "").trim();
   if (!s) return "";
@@ -1176,9 +1185,9 @@ function isRouteChangeRequest(text) {
 function isArrivalReport(text) {
   if (isRouteChangeRequest(text)) return false;
   return (
-    /^(着いた|ついた|到着|着きました|つきました|次へ|次の|おわった|終わった|着いたよ|ついたよ|おっけい|OK)$/i.test(
+    /^(着いた|ついた|到着|着きました|つきました|次へ|次の|おわった|終わった|着いたよ|ついたよ|着いたぞ|おっけい|OK)$/i.test(
       text.trim()
-    ) || /(着いたよ|ついたよ|到着した|つきました|次に行って|次に進む)/.test(text)
+    ) || /(着いたよ|ついたよ|着いたぞ|到着した|つきました|次に行って|次に進む)/.test(text)
   );
 }
 
@@ -1257,13 +1266,16 @@ async function handleCasualConversation(spokenText) {
     return;
   }
 
+  // 経路案内以外の別の話題に移ったときは古い経路状態をリセット
+  clearRouteState();
+
   const currentOriginBefore = $("origin") ? $("origin").value.trim() : "";
   setCharacterState(
     "thinking",
-    `うむ、「${spokenText}」じゃな。駅や料金の目安を調べておるぞ。`
+    `うむ、「${spokenText}」じゃな。よく聞いておるぞ。`
   );
   if ($("voiceStatus")) {
-    $("voiceStatus").textContent = `${getCharProfile().name}が一番近い駅と料金目安を確認中...`;
+    $("voiceStatus").textContent = `${getCharProfile().name}が返答を考え中...`;
   }
 
   const isNearbyQuery = isNearbyOrInfoQuestion(spokenText);
@@ -1285,7 +1297,6 @@ async function handleCasualConversation(spokenText) {
   const currentOrigin = $("origin") ? $("origin").value.trim() : "";
   const currentDest =
     extractedDest || ($("destination") ? $("destination").value.trim() : "");
-  const activeRoute = getActiveRoute();
 
   const contextLines = [];
   if (currentOrigin) {
@@ -1293,21 +1304,6 @@ async function handleCasualConversation(spokenText) {
       `ユーザーの現在地・出発地: ${currentOrigin}${
         originCoords ? ` (緯度${originCoords[0]}, 経度${originCoords[1]})` : ""
       }`
-    );
-  }
-  if (activeRoute) {
-    contextLines.push(
-      `現在の案内ルート: 合計目安約${activeRoute.fareYen.toLocaleString()}円・約${activeRoute.durationMinutes}分`
-    );
-  }
-  if (stepNavActive && activeRoute) {
-    const leg = activeRoute.legs[currentStepIndex];
-    contextLines.push(
-      `現在ナビ中のルート: ${currentOrigin}から${currentDest}（ステップ${
-        currentStepIndex + 1
-      }/${activeRoute.legs.length}: ${leg?.lineName}で${leg?.boardAt}→${
-        leg?.alightAt
-      }）`
     );
   }
 
@@ -1328,9 +1324,7 @@ async function handleCasualConversation(spokenText) {
     const reply = toElderSpeechStyle(data.reply || "うむ、話しかけてくれて嬉しいぞ。");
 
     const st = nearbyData?.stations?.[0];
-    const spokenSummary = activeRoute
-      ? `うむ、合計の料金目安は約${activeRoute.fareYen.toLocaleString()}円であるぞ。`
-      : st
+    const spokenSummary = isNearbyQuery && st
       ? `うむ、一番近い駅は${st.name}で、徒歩約${st.walkMinutes}分じゃ。`
       : reply;
 
@@ -1578,19 +1572,26 @@ function startVoice() {
   }
   stopSpeech();
 
+  let finalStr = "";
+  if ($("voiceText")) $("voiceText").textContent = "";
+
   recognition = new SR();
   recognition.lang = "ja-JP";
   recognition.interimResults = true;
-  let finalStr = "";
 
-  recognition.onstart = () => setListening(true);
+  recognition.onstart = () => {
+    finalStr = "";
+    setListening(true);
+  };
   recognition.onresult = (e) => {
     let interim = "";
+    let latestFinal = "";
     for (let i = e.resultIndex; i < e.results.length; i++) {
       const t = e.results[i][0].transcript;
-      if (e.results[i].isFinal) finalStr += t;
+      if (e.results[i].isFinal) latestFinal += t;
       else interim += t;
     }
+    if (latestFinal) finalStr = latestFinal;
     if ($("voiceText")) $("voiceText").textContent = finalStr || interim;
   };
   recognition.onerror = () => {
@@ -1783,6 +1784,8 @@ if ($("searchForm")) {
       presentStep(currentStepIndex + 1, true);
       return;
     }
+
+    clearRouteState();
 
     setCharacterState(
       "thinking",
