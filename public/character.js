@@ -104,50 +104,50 @@ const CHARACTER_PROFILES = {
     ],
     frames: {
       idle: [
-        { sheet: "main", col: 0, row: 2 },
-        { sheet: "main", col: 0, row: 2 },
-        { sheet: "main", col: 1, row: 2 },
-        { sheet: "main", col: 0, row: 2 },
-        { sheet: "main", col: 4, row: 2 },
-        { sheet: "main", col: 0, row: 2 },
-        { sheet: "main", col: 5, row: 2 },
-        { sheet: "main", col: 0, row: 2 },
+        { col: 0, row: 2 },
+        { col: 0, row: 2 },
+        { col: 1, row: 2 },
+        { col: 0, row: 2 },
+        { col: 4, row: 2 },
+        { col: 0, row: 2 },
+        { col: 5, row: 2 },
+        { col: 0, row: 2 },
       ],
       listening: [
-        { sheet: "main", col: 0, row: 2 },
-        { sheet: "main", col: 4, row: 2 },
-        { sheet: "main", col: 0, row: 2 },
-        { sheet: "main", col: 1, row: 2 },
-        { sheet: "main", col: 0, row: 2 },
-        { sheet: "main", col: 5, row: 2 },
+        { col: 0, row: 2 },
+        { col: 4, row: 2 },
+        { col: 0, row: 2 },
+        { col: 1, row: 2 },
+        { col: 0, row: 2 },
+        { col: 5, row: 2 },
       ],
       speaking: [
-        { sheet: "main", col: 0, row: 3 },
-        { sheet: "main", col: 1, row: 3 },
-        { sheet: "main", col: 2, row: 3 },
-        { sheet: "main", col: 1, row: 3 },
-        { sheet: "main", col: 0, row: 0 },
-        { sheet: "main", col: 2, row: 3 },
-        { sheet: "main", col: 3, row: 3 },
-        { sheet: "main", col: 1, row: 3 },
+        { col: 0, row: 3 },
+        { col: 1, row: 3 },
+        { col: 2, row: 3 },
+        { col: 1, row: 3 },
+        { col: 0, row: 0 },
+        { col: 2, row: 3 },
+        { col: 3, row: 3 },
+        { col: 1, row: 3 },
       ],
       thinking: [
-        { sheet: "main", col: 1, row: 5 },
-        { sheet: "main", col: 3, row: 5 },
-        { sheet: "main", col: 2, row: 2 },
-        { sheet: "main", col: 3, row: 2 },
+        { col: 1, row: 5 },
+        { col: 3, row: 5 },
+        { col: 2, row: 2 },
+        { col: 3, row: 2 },
       ],
       happy: [
-        { sheet: "main", col: 0, row: 4 },
-        { sheet: "main", col: 1, row: 4 },
-        { sheet: "main", col: 2, row: 4 },
-        { sheet: "main", col: 4, row: 4 },
-        { sheet: "main", col: 5, row: 4 },
+        { col: 0, row: 4 },
+        { col: 1, row: 4 },
+        { col: 2, row: 4 },
+        { col: 4, row: 4 },
+        { col: 5, row: 4 },
       ],
       error: [
-        { sheet: "main", col: 0, row: 5 },
-        { sheet: "main", col: 2, row: 5 },
-        { sheet: "main", col: 4, row: 5 },
+        { col: 0, row: 5 },
+        { col: 2, row: 5 },
+        { col: 4, row: 5 },
       ],
     },
     pitch: 0.78,
@@ -162,7 +162,6 @@ if (!CHARACTER_PROFILES[currentCharId]) currentCharId = "koi";
 
 const spriteSheetCache = {};
 let activeMainCanvas = null;
-let activeInbetweenCanvas = null;
 let speechQueueTimer = null;
 
 function getApiHeaders() {
@@ -582,38 +581,34 @@ function createPreparedSpriteCanvas(img) {
 function normalizeFrameSpec(frameItem) {
   if (Array.isArray(frameItem)) {
     return {
-      sheet: "main",
       col: Number(frameItem[0] || 0),
       row: Number(frameItem[1] || 0),
     };
   }
   if (frameItem && typeof frameItem === "object") {
     return {
-      sheet: frameItem.sheet === "inbetween" ? "inbetween" : "main",
       col: Number(frameItem.col || 0),
       row: Number(frameItem.row || 0),
       topRatio: frameItem.topRatio,
       bottomRatio: frameItem.bottomRatio,
     };
   }
-  return { sheet: "main", col: 0, row: 0 };
+  return { col: 0, row: 0 };
 }
 
 function getFrameSourceInfo(frameItem) {
   const profile = getCharProfile();
   const spec = normalizeFrameSpec(frameItem);
-  const useInbetween = spec.sheet === "inbetween" && activeInbetweenCanvas;
-  const sheetCanvas = useInbetween ? activeInbetweenCanvas : activeMainCanvas;
-  if (!sheetCanvas) return null;
+  if (!activeMainCanvas) return null;
 
-  const cols = useInbetween ? profile.inbetweenCols || 4 : profile.cols;
-  const rows = useInbetween ? profile.inbetweenRows || 2 : profile.rows;
+  const cols = profile.cols;
+  const rows = profile.rows;
 
   const safeCol = Math.max(0, Math.min(cols - 1, spec.col));
   const safeRow = Math.max(0, Math.min(rows - 1, spec.row));
 
-  const cellW = sheetCanvas.width / cols;
-  const cellH = sheetCanvas.height / rows;
+  const cellW = activeMainCanvas.width / cols;
+  const cellH = activeMainCanvas.height / rows;
 
   const insetX = cellW * 0.03;
   const topRatio = spec.topRatio ?? profile.topRatio ?? 0;
@@ -625,10 +620,10 @@ function getFrameSourceInfo(frameItem) {
   const sx = Math.max(0, safeCol * cellW + insetX);
   const sy = Math.max(0, safeRow * cellH + topPad);
   const rawBottom = (safeRow + 1) * cellH - bottomPad;
-  const ey = Math.min(sheetCanvas.height, Math.max(sy + 1, rawBottom));
+  const ey = Math.min(activeMainCanvas.height, Math.max(sy + 1, rawBottom));
 
   return {
-    canvas: sheetCanvas,
+    canvas: activeMainCanvas,
     sx,
     sy,
     sw: Math.max(1, cellW - insetX * 2),
@@ -710,8 +705,7 @@ function drawStaticFrameToContainer(containerEl, frameItem) {
 }
 
 function renderAllStaticPreviews() {
-  const firstFrame =
-    getCharProfile().frames.idle?.[0] || { sheet: "main", col: 0, row: 2 };
+  const firstFrame = getCharProfile().frames.idle?.[0] || { col: 0, row: 2 };
   document.querySelectorAll(".stand-loading, .stand-mini").forEach((el) => {
     drawStaticFrameToContainer(el, firstFrame);
   });
@@ -753,7 +747,6 @@ function resolveCharSpriteImage(charId = currentCharId, onLoaded) {
   loadFirstAvailableCanvas(profile.sources, `${targetId}_main`, (mainCanvas) => {
     if (currentCharId !== targetId) return;
     activeMainCanvas = mainCanvas;
-    activeInbetweenCanvas = null;
     renderAllStaticPreviews();
     setCharacterState("idle");
     if (onLoaded) onLoaded();
@@ -800,7 +793,7 @@ function startSmoothFrameLoop(framesList, stepMs, stateKey) {
   animLastStepTime = performance.now();
 
   const tick = (nowMs) => {
-    if (!activeMainCanvas && !activeInbetweenCanvas) {
+    if (!activeMainCanvas) {
       animRafId = requestAnimationFrame(tick);
       return;
     }
