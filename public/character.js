@@ -87,7 +87,7 @@ const CHARACTER_PROFILES = {
     name: "コイロボ",
     cols: 8,
     rows: 6,
-    insetRatio: 0,
+    insetRatio: 0.035,
     sources: [
       "./koiai_4.jpg",
       "./koiai_4.png",
@@ -615,20 +615,23 @@ function getFrameSourceInfo(frameItem) {
   const cellW = sheetCanvas.width / cols;
   const cellH = sheetCanvas.height / rows;
 
-  const bleedX = cellW * 0.03;
-  const bleedY = cellH * 0.04;
+  const baseInset = useInbetween
+    ? profile.inbetweenInsetRatio ?? 0.02
+    : profile.insetRatio || 0;
+  const insetX = cellW * Math.max(0.02, baseInset * 0.6);
+  const insetY = cellH * Math.max(0.035, baseInset);
 
-  const sx = Math.max(0, safeCol * cellW - bleedX);
-  const sy = Math.max(0, safeRow * cellH - bleedY);
-  const ex = Math.min(sheetCanvas.width, (safeCol + 1) * cellW + bleedX);
-  const ey = Math.min(sheetCanvas.height, (safeRow + 1) * cellH + bleedY);
+  const sx = safeCol * cellW + insetX;
+  const sy = safeRow * cellH + insetY;
+  const sw = Math.max(1, cellW - insetX * 2);
+  const sh = Math.max(1, cellH - insetY * 2);
 
   return {
     canvas: sheetCanvas,
     sx,
     sy,
-    sw: Math.max(1, ex - sx),
-    sh: Math.max(1, ey - sy),
+    sw,
+    sh,
   };
 }
 
