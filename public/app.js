@@ -1854,3 +1854,29 @@ if ($("searchForm")) {
     }
   };
 }
+
+async function startSubscriptionCheckout() {
+  const res = await fetch("/api/create-checkout-session", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+  });
+  const data = await res.json();
+  if (res.ok && data.url) {
+    window.location.href = data.url;
+  } else {
+    alert(data.error || "決済画面を開けませんでした。");
+  }
+}
+
+async function refreshSubscriptionStatus() {
+  try {
+    const res = await fetch("/api/subscription-status");
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+window.startSubscriptionCheckout = startSubscriptionCheckout;
+window.refreshSubscriptionStatus = refreshSubscriptionStatus;

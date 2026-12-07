@@ -3,11 +3,110 @@ import express from "express";
 import path from "path";
 import { fileURLToPath } from "url";
 import { GoogleGenAI } from "@google/genai";
+import Stripe from "stripe";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const app = express();
+
+const stripeSecretKey = (process.env.STRIPE_SECRET_KEY || "").trim();
+const stripeWebhookSecret = (process.env.STRIPE_WEBHOOK_SECRET || "").trim();
+const stripePriceId = (process.env.STRIPE_PRICE_ID || "").trim();
+
+const stripe = stripeSecretKey
+  ? new Stripe(stripeSecretKey, { apiVersion: "2026-11-18.endive" })
+  : null;
+
+let subscriptionState: {
+  active: boolean;
+  status: string;
+  customerId?: string | undefined;
+  subscriptionId?: string | undefined;
+  currentPeriodEnd?: number | undefined;
+} = {
+  active: false,
+  status: "inactive",
+};
+
+// Stripe Webhook は生ボディ（raw）で受け取るため express.json() より前に登録
+app.post(
+  "/api/webhook",
+  express.raw({ type: "application/json" }),
+  (req, res) => {
+    if (!stripe || !stripeWebhookSecret) {
+      res.status(400).send("Stripe webhook is not configured.");
+      return;
+    }
+
+    const sig = req.headers["stripe-signature"];
+    if (!sig || typeof sig !== "string") {
+      res.status(400).send("Missing stripe-signature");
+      return;
+    }
+
+    let event: Stripe.Event;
+    try {
+      event = stripe.webhooks.constructEvent(
+        req.body,
+        sig,
+        stripeWebhookSecret
+      );
+    } catch (err) {
+      console.warn("Webhook署名検証エラー:", err);
+      res.status(400).send("Webhook signature verification failed");
+      return;
+    }
+
+    switch (event.type) {
+      case "checkout.session.completed": {
+        const session = event.data.object as Stripe.Checkout.Session;
+        subscriptionState = {
+          active: true,
+          status: "active",
+          customerId:
+            typeof session.customer === "string" ? session.customer : undefined,
+          subscriptionId:
+            typeof session.subscription === "string"
+              ? session.subscription
+              : undefined,
+        };
+        break;
+      }
+      case "customer.subscription.updated": {
+        const sub = event.data.object as Stripe.Subscription;
+        const isActive = sub.status === "active" || sub.status === "trialing";
+        const periodEnd =
+          (sub as unknown as { current_period_end?: number }).current_period_end ??
+          sub.items?.data?.[0]?.current_period_end;
+        subscriptionState = {
+          active: isActive,
+          status: sub.status,
+          customerId:
+            typeof sub.customer === "string" ? sub.customer : undefined,
+          subscriptionId: sub.id,
+          currentPeriodEnd: periodEnd,
+        };
+        break;
+      }
+      case "customer.subscription.deleted": {
+        const sub = event.data.object as Stripe.Subscription;
+        subscriptionState = {
+          active: false,
+          status: sub.status,
+          customerId:
+            typeof sub.customer === "string" ? sub.customer : undefined,
+          subscriptionId: sub.id,
+        };
+        break;
+      }
+      default:
+        break;
+    }
+
+    res.json({ received: true });
+  }
+);
 
 app.use(express.json());
 app.use(express.static(path.join(__dirname, "public")));
@@ -871,6 +970,36 @@ function buildFallbackRoutes(
     bestRouteId: sorted[0]?.routeId ?? "A",
   };
 }
+
+app.post("/api/create-checkout-session", async (req, res) => {
+  if (!stripe || !stripePriceId) {
+    res.status(500).json({
+      error: "STRIPE_SECRET_KEY または STRIPE_PRICE_ID が設定されていません。",
+    });
+    return;
+  }
+
+  try {
+    const originUrl =
+      req.headers.origin || `${req.protocol}://${req.get("host")}`;
+
+    const session = await stripe.checkout.sessions.create({
+      mode: "subscription",
+      line_items: [{ price: stripePriceId, quantity: 1 }],
+      success_url: `${originUrl}/?sub=success`,
+      cancel_url: `${originUrl}/?sub=cancel`,
+    });
+
+    res.json({ url: session.url });
+  } catch (err) {
+    console.warn("Checkout作成エラー:", err);
+    res.status(500).json({ error: "決済ページの作成に失敗しました。" });
+  }
+});
+
+app.get("/api/subscription-status", (_req, res) => {
+  res.json(subscriptionState);
+});
 
 app.post("/api/nearby", async (req, res) => {
   const { lat, lng, radiusMeters = 1200 } = (req.body || {}) as {
