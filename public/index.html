@@ -3,122 +3,58 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>ナビロボ・コイロボ 経路・音声案内</title>
+  <title>経路・音声案内アシスタント</title>
   <link rel="stylesheet" href="./style.css" />
 </head>
 <body>
-  <div class="app-shell">
-    <header class="app-header">
-      <div class="brand-group">
-        <span class="brand-badge">TRANSIT AI</span>
-        <h1 class="app-title">経路・音声案内アシスタント</h1>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <span class="tag">TRANSIT AI</span>
+        <h1>経路・音声案内アシスタント</h1>
       </div>
-
-      <div class="header-actions">
-        <div id="speakingIndicator" class="speaking-indicator hidden">
-          <span class="pulse-dot"></span>
-          <span>読み上げ中</span>
-        </div>
-
-        <button id="charKoiBtn" type="button" class="btn btn-secondary">
-          🐟 コイロボ
-        </button>
-        <button id="charRoboBtn" type="button" class="btn btn-secondary">
-          🤖 ナビロボ
-        </button>
-        <button id="settingsToggleBtn" type="button" class="btn btn-secondary">
-          ⚙️ 設定
-        </button>
+      <div class="mode-bar">
+        <span id="modeBadge" class="badge">読込中...</span>
+        <button id="charKoiBtn" type="button" class="btn btn-primary">コイロボ</button>
+        <button id="charRoboBtn" type="button" class="btn btn-secondary">ナビロボ</button>
+        <button id="subBtn" type="button" class="btn btn-accent">月額500円プラン</button>
       </div>
     </header>
 
-    <section id="settingsPanel" class="settings-panel hidden">
-      <div class="settings-grid">
-        <div class="settings-item">
-          <span class="settings-label">音声モード</span>
-          <span id="settingsSummaryVoice" class="settings-value">標準</span>
-        </div>
-        <div class="settings-item">
-          <span class="settings-label">入力モード</span>
-          <span id="settingsSummaryInput" class="settings-value">音声 / テキスト</span>
-        </div>
-      </div>
-
-      <div class="settings-controls">
-        <label class="toggle-row">
-          <input id="handsFreeCheckbox" type="checkbox" />
-          <span>ハンズフリー連続聞き取り</span>
-        </label>
-      </div>
-
-      <div class="settings-footer">
-        <button id="saveSettingsBtn" type="button" class="btn btn-primary">
-          設定を保存
-        </button>
-      </div>
-    </section>
-
-    <main class="main-grid">
-      <!-- 左側：キャラクター表示・吹き出し・ステップ案内 -->
-      <section class="card stage-card">
-        <div class="stage-top">
-          <span id="charStateBadge" class="status-badge status-idle">待機中</span>
-          <div class="stage-mini-group">
-            <div class="stand-mini" aria-hidden="true"></div>
-            <div class="stand-loading" aria-hidden="true"></div>
-          </div>
+    <main class="grid">
+      <section class="panel stage">
+        <div class="stage-head">
+          <span id="stateText" class="state-pill">待機中</span>
+          <span id="quotaText" class="quota-text">残り: --</span>
         </div>
 
-        <div id="avatarWrap" class="avatar-wrap char-idle">
-          <div id="standSprite" class="stand-sprite"></div>
+        <div class="sprite-box">
+          <canvas id="spriteCanvas" width="220" height="220"></canvas>
         </div>
 
-        <div class="bubble-box">
-          <p id="charBubble" class="char-bubble">
-            うむ、お主か。どこへ向かうのじゃ？道案内も料金もこの長老に任せるがよい。
-          </p>
-        </div>
+        <p id="bubbleText" class="bubble">
+          うむ、お主か。どこへ向かうのじゃ？ボタンを押して試すがよい。
+        </p>
 
-        <div class="action-row">
-          <button id="voiceBtn" type="button" class="btn btn-primary">
-            🎤 音声で話す
-          </button>
-          <button id="speakBtn" type="button" class="btn btn-secondary">
-            🔊 読み上げ
-          </button>
-          <button id="stopSpeakBtn" type="button" class="btn btn-ghost">
-            ⏹️ 停止
-          </button>
+        <div class="btn-row">
+          <button id="voiceBtn" type="button" class="btn btn-primary">音声入力</button>
+          <button id="speakBtn" type="button" class="btn btn-secondary">読み上げ</button>
+          <button id="stopBtn" type="button" class="btn btn-ghost">停止</button>
         </div>
       </section>
 
-      <!-- 右側：チャット・経路入力・最新応答 -->
-      <section class="card chat-card">
-        <div class="reply-banner">
-          <div id="replyAvatarWrap" class="reply-avatar char-idle">
-            <div id="replyStandSprite" class="reply-sprite"></div>
-          </div>
-          <div class="reply-text-wrap">
-            <div class="reply-label">最新の案内・応答</div>
-            <p id="latestReplyText" class="reply-text">
-              出発地と目的地を入力するか、マイクボタンを押して話しかけてください（例：「六本松駅から門司港までの行き方」）。
-            </p>
-          </div>
-        </div>
-
-        <div id="chatLog" class="chat-log" aria-live="polite"></div>
+      <section class="panel chat">
+        <div id="chatLog" class="chat-log"></div>
 
         <form id="chatForm" class="chat-form">
           <input
             id="chatInput"
             type="text"
             class="chat-input"
-            placeholder="行き先や質問を入力（例：博多駅から天神駅まで何分？）"
+            placeholder="例：六本松駅から門司港までの行き方"
             autocomplete="off"
           />
-          <button id="sendBtn" type="submit" class="btn btn-primary">
-            送信
-          </button>
+          <button id="sendBtn" type="submit" class="btn btn-primary">送信</button>
         </form>
       </section>
     </main>
