@@ -13,8 +13,6 @@ let handsFreeEnabled = false;
 let recognition = null;
 let isListening = false;
 let currentMode = "voice";
-let idleExprTimer = null;
-let talkExprTimer = null;
 let cachedCuteVoice = null;
 
 let animRafId = null;
@@ -70,48 +68,32 @@ const CHARACTER_PROFILES = {
   koi: {
     id: "koi",
     name: "コイロボ",
-    inbetweenSources: ["./koi_inbetween.png", "./koi_inbetween.jpg"],
-    inbetweenCols: 4,
-    inbetweenRows: 2,
-    inbetweenInsetRatio: 0.015,
-    sources: ["./koiai.png", "./koi_3.jpg", "./koi_2.jpg", "./koi.png", "./koi.jpg"],
-    cols: 4,
-    rows: 5,
-    insetRatio: 0.025,
+    sources: ["./koiai.png"],
+    cols: 8,
+    rows: 3,
+    insetRatio: 0.02,
     frames: {
       idle: [
-        { sheet: "inbetween", col: 1, row: 0 },
-        { sheet: "inbetween", col: 2, row: 0 },
-        { sheet: "inbetween", col: 3, row: 0 },
-        { sheet: "inbetween", col: 2, row: 0 },
-      ],
-      speaking: [
-        { sheet: "inbetween", col: 0, row: 1 },
-        { sheet: "inbetween", col: 1, row: 1 },
-        { sheet: "inbetween", col: 3, row: 1 },
-        { sheet: "inbetween", col: 1, row: 1 },
-      ],
-      thinking: [
-        { sheet: "main", col: 0, row: 1 },
-        { sheet: "main", col: 1, row: 1 },
-        { sheet: "main", col: 2, row: 1 },
-        { sheet: "main", col: 3, row: 1 },
+        [0, 0], [1, 0], [2, 0], [3, 0],
+        [4, 0], [5, 0], [6, 0], [7, 0],
       ],
       listening: [
-        { sheet: "main", col: 0, row: 3 },
-        { sheet: "main", col: 1, row: 3 },
-        { sheet: "main", col: 2, row: 3 },
+        [0, 1], [1, 1], [2, 1], [3, 1],
+        [4, 1], [5, 1], [6, 1], [7, 1],
+      ],
+      speaking: [
+        [0, 2], [1, 2], [2, 2], [3, 2],
+        [4, 2], [5, 2], [6, 2], [7, 2],
+      ],
+      thinking: [
+        [2, 1], [3, 1], [4, 1], [5, 1],
+        [6, 1], [7, 1],
       ],
       happy: [
-        { sheet: "inbetween", col: 2, row: 1 },
-        { sheet: "main", col: 1, row: 3 },
-        { sheet: "main", col: 2, row: 3 },
-        { sheet: "main", col: 3, row: 3 },
+        [0, 2], [2, 2], [4, 2], [6, 2],
       ],
       error: [
-        { sheet: "main", col: 1, row: 4 },
-        { sheet: "main", col: 2, row: 4 },
-        { sheet: "main", col: 3, row: 4 },
+        [6, 1], [7, 1],
       ],
     },
     pitch: 0.78,
@@ -126,7 +108,6 @@ if (!CHARACTER_PROFILES[currentCharId]) currentCharId = "koi";
 
 const spriteSheetCache = {};
 let activeMainCanvas = null;
-let activeInbetweenCanvas = null;
 
 let stepNavActive = false;
 let currentStepIndex = 0;
@@ -328,5 +309,7 @@ function saveSettingsModal() {
     ? profile.switchMsg
     : "うむ、設定を整えたぞ。いつでも話しかけるがよい。";
   setCharacterState(charChanged ? "happy" : "idle", msg);
-  sayShortPhrase(msg, false);
+  if (typeof sayShortPhrase === "function") {
+    sayShortPhrase(msg, false);
+  }
 }
