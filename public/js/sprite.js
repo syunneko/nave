@@ -1,69 +1,9 @@
-function hasExistingTransparency(data) {
-  for (let i = 3; i < data.length; i += 4) {
-    if (data[i] < 250) {
-      return true;
-    }
-  }
-  return false;
-}
-
 function createPreparedSpriteCanvas(img) {
-  const w = img.naturalWidth;
-  const h = img.naturalHeight;
   const canvas = document.createElement("canvas");
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  canvas.width = img.naturalWidth;
+  canvas.height = img.naturalHeight;
+  const ctx = canvas.getContext("2d");
   ctx.drawImage(img, 0, 0);
-
-  try {
-    const imageData = ctx.getImageData(0, 0, w, h);
-    const data = imageData.data;
-
-    if (hasExistingTransparency(data)) {
-      return canvas;
-    }
-
-    const visited = new Uint8Array(w * h);
-    const stack = [];
-
-    const isOuterBlackBg = (idx) => {
-      const p = idx * 4;
-      return data[p] < 24 && data[p + 1] < 24 && data[p + 2] < 28;
-    };
-
-    const pushIfBg = (x, y) => {
-      if (x < 0 || x >= w || y < 0 || y >= h) return;
-      const idx = y * w + x;
-      if (visited[idx]) return;
-      visited[idx] = 1;
-      if (isOuterBlackBg(idx)) stack.push(idx);
-    };
-
-    for (let x = 0; x < w; x++) {
-      pushIfBg(x, 0);
-      pushIfBg(x, h - 1);
-    }
-    for (let y = 0; y < h; y++) {
-      pushIfBg(0, y);
-      pushIfBg(w - 1, y);
-    }
-
-    while (stack.length > 0) {
-      const idx = stack.pop();
-      data[idx * 4 + 3] = 0;
-      const x = idx % w;
-      const y = (idx - x) / w;
-      pushIfBg(x + 1, y);
-      pushIfBg(x - 1, y);
-      pushIfBg(x, y + 1);
-      pushIfBg(x, y - 1);
-    }
-
-    ctx.putImageData(imageData, 0, 0);
-  } catch {
-    // 透過処理に失敗した場合も元画像Canvasをそのまま使用
-  }
   return canvas;
 }
 
@@ -88,103 +28,76 @@ function getFrameSourceInfo(frameItem) {
   if (!activeMainCanvas) return null;
 
   const spec = normalizeFrameSpec(frameItem);
+  // ★ 変える数値①：画像の列数・行数・内側余白（0.06〜0.10 で調整）
   const cols = Math.max(1, profile.cols || 8);
   const rows = Math.max(1, profile.rows || 3);
-  const insetRatio = Math.max(0.03, Math.min(0.25, Number(profile.insetRatio || 0.04)));
+  const insetRatio = 0.08;
 
   const safeCol = Math.max(0, Math.min(cols - 1, spec.col));
   const safeRow = Math.max(0, Math.min(rows - 1, spec.row));
 
-  const x0 = Math.round((safeCol * activeMainCanvas.width) / cols);
-  const x1 = Math.round(((safeCol + 1) * activeMainCanvas.width) / cols);
-  const y0 = Math.round((safeRow * activeMainCanvas.height) / rows);
-  const y1 = Math.round(((safeRow + 1) * activeMainCanvas.height) / rows);
+  const cellW = activeMainCanvas.width / cols;
+  const cellH = activeMainCanvas.height / rows;
 
-  const cellW = Math.max(1, x1 - x0);
-  const cellH = Math.max(1, y1 - y0);
-  const padX = Math.floor(cellW * insetRatio);
-  const padY = Math.floor(cellH * insetRatio);
+  const padX = cellW * insetRatio;
+  const padY = cellH * insetRatio;
 
   return {
     canvas: activeMainCanvas,
-    sx: x0 + padX,
-    sy: y0 + padY,
-    sw: Math.max(1, cellW - padX * 2),
-    sh: Math.max(1, cellH - padY * 2),
+    sx: Math.round(safeCol * cellW + padX),
+    sy: Math.round(safeRow * cellH + padY),
+    sw: Math.max(1, Math.round(cellW - padX * 2)),
+    sh: Math.max(1, Math.round(cellH - padY * 2)),
   };
 }
 
-function ensureFixedFrameCanvas(containerEl) {
-  let frameCanvas = containerEl.querySelector("canvas.sprite-frame-canvas");
-  if (!frameCanvas) {
-    frameCanvas = document.createElement("canvas");
-    frameCanvas.className = "sprite-frame-canvas";
-    frameCanvas.width = 240;
-    frameCanvas.height = 240;
+function getOrCreateSingleCanvas(containerEl) {
+  // ★ 変える数値②：コンテナ内の古い要素を消して Canvas を1つだけ使う
+  let canvas = containerEl.querySelector("canvas.sprite-single-canvas");
+  if (!canvas) {
     containerEl.innerHTML = "";
-    containerEl.appendChild(frameCanvas);
+    canvas = document.createElement("canvas");
+    canvas.className = "sprite-single-canvas";
+    canvas.width = 240;
+    canvas.height = 240;
+    canvas.style.width = "100%";
+    canvas.style.height = "100%";
+    canvas.style.objectFit = "contain";
+    containerEl.appendChild(canvas);
   }
-  return frameCanvas;
+  return canvas;
 }
 
-function drawAspectFitFrame(ctx, canvasSize, info) {
-  const scale = Math.min(canvasSize / info.sw, canvasSize / info.sh);
-  const dw = info.sw * scale;
-  const dh = info.sh * scale;
-  const dx = (canvasSize - dw) * 0.5;
-  const dy = (canvasSize - dh) * 0.5;
-  ctx.drawImage(info.canvas, info.sx, info.sy, info.sw, info.sh, dx, dy, dw, dh);
-}
-
-function renderSmoothSpriteFrame(containerEl, currFrameItem, nowMs, stateKey) {
-  if (!containerEl) return;
-  const info = getFrameSourceInfo(currFrameItem);
-  if (!info) return;
-
-  const frameCanvas = ensureFixedFrameCanvas(containerEl);
-  const size = frameCanvas.width;
-  const ctx = frameCanvas.getContext("2d");
-  ctx.clearRect(0, 0, size, size);
-
-  const phase = nowMs * 0.004;
-  const breathScale =
-    stateKey === "speaking"
-      ? 1 + Math.sin(nowMs * 0.014) * 0.016
-      : 1 + Math.sin(phase) * 0.01;
-
-  const listeningOffsetY =
-    currentCharId === "koi" && stateKey === "listening" ? -4 : 0;
-
-  const bobY =
-    stateKey === "thinking"
-      ? Math.sin(nowMs * 0.006) * 2.5
-      : Math.sin(phase) * 2.0 + listeningOffsetY;
-
-  const tiltRad =
-    stateKey === "thinking"
-      ? Math.sin(nowMs * 0.005) * 0.03
-      : Math.sin(phase * 0.8) * 0.01;
-
-  ctx.save();
-  ctx.translate(size * 0.5, size * 0.5 + bobY);
-  ctx.rotate(tiltRad);
-  ctx.scale(breathScale, breathScale);
-  ctx.translate(-size * 0.5, -size * 0.5);
-
-  drawAspectFitFrame(ctx, size, info);
-  ctx.restore();
-}
-
-function drawStaticFrameToContainer(containerEl, frameItem) {
+function drawSingleFrame(containerEl, frameItem, offsetY = 0) {
   if (!containerEl) return;
   const info = getFrameSourceInfo(frameItem);
   if (!info) return;
 
-  const frameCanvas = ensureFixedFrameCanvas(containerEl);
-  const size = frameCanvas.width;
-  const ctx = frameCanvas.getContext("2d");
-  ctx.clearRect(0, 0, size, size);
-  drawAspectFitFrame(ctx, size, info);
+  const canvas = getOrCreateSingleCanvas(containerEl);
+  const ctx = canvas.getContext("2d");
+
+  // ★ 変える数値③：毎回 Canvas 全体をクリアしてから1枚だけ描画
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  const scale = Math.min(canvas.width / info.sw, canvas.height / info.sh);
+  const dw = info.sw * scale;
+  const dh = info.sh * scale;
+  const dx = (canvas.width - dw) * 0.5;
+  const dy = (canvas.height - dh) * 0.5 + offsetY;
+
+  ctx.drawImage(info.canvas, info.sx, info.sy, info.sw, info.sh, dx, dy, dw, dh);
+}
+
+function renderSmoothSpriteFrame(containerEl, currFrameItem, nowMs, stateKey) {
+  const bobY =
+    stateKey === "thinking"
+      ? Math.sin(nowMs * 0.006) * 2.5
+      : Math.sin(nowMs * 0.004) * 2.0;
+  drawSingleFrame(containerEl, currFrameItem, bobY);
+}
+
+function drawStaticFrameToContainer(containerEl, frameItem) {
+  drawSingleFrame(containerEl, frameItem, 0);
 }
 
 function renderAllStaticPreviews() {
