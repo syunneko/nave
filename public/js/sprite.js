@@ -106,44 +106,38 @@ function createPreparedSpriteCanvas(img, gridCols = 4, gridRows = 5) {
 function normalizeFrameSpec(frameItem) {
   if (Array.isArray(frameItem)) {
     return {
-      sheet: "main",
       col: Number(frameItem[0] || 0),
       row: Number(frameItem[1] || 0),
     };
   }
   if (frameItem && typeof frameItem === "object") {
     return {
-      sheet: frameItem.sheet === "inbetween" ? "inbetween" : "main",
       col: Number(frameItem.col || 0),
       row: Number(frameItem.row || 0),
     };
   }
-  return { sheet: "main", col: 0, row: 0 };
+  return { col: 0, row: 0 };
 }
 
 function getFrameSourceInfo(frameItem) {
   const profile = getCharProfile();
-  const spec = normalizeFrameSpec(frameItem);
-  const useInbetween = spec.sheet === "inbetween" && activeInbetweenCanvas;
-  const sheetCanvas = useInbetween ? activeInbetweenCanvas : activeMainCanvas;
-  if (!sheetCanvas) return null;
+  if (!activeMainCanvas) return null;
 
-  const cols = useInbetween ? profile.inbetweenCols || 4 : profile.cols;
-  const rows = useInbetween ? profile.inbetweenRows || 2 : profile.rows;
-  const insetRatio = useInbetween
-    ? profile.inbetweenInsetRatio ?? 0.015
-    : profile.insetRatio || 0;
+  const spec = normalizeFrameSpec(frameItem);
+  const cols = profile.cols || 8;
+  const rows = profile.rows || 3;
+  const insetRatio = profile.insetRatio || 0;
 
   const safeCol = Math.max(0, Math.min(cols - 1, spec.col));
   const safeRow = Math.max(0, Math.min(rows - 1, spec.row));
 
-  const cellW = Math.floor(sheetCanvas.width / cols);
-  const cellH = Math.floor(sheetCanvas.height / rows);
+  const cellW = Math.floor(activeMainCanvas.width / cols);
+  const cellH = Math.floor(activeMainCanvas.height / rows);
   const padX = Math.floor(cellW * insetRatio);
   const padY = Math.floor(cellH * insetRatio);
 
   return {
-    canvas: sheetCanvas,
+    canvas: activeMainCanvas,
     sx: safeCol * cellW + padX,
     sy: safeRow * cellH + padY,
     sw: Math.max(1, cellW - padX * 2),
@@ -225,7 +219,7 @@ function drawStaticFrameToContainer(containerEl, frameItem) {
 }
 
 function renderAllStaticPreviews() {
-  const firstFrame = getCharProfile().frames.idle?.[0] || { sheet: "main", col: 0, row: 0 };
+  const firstFrame = getCharProfile().frames.idle?.[0] || [0, 0];
   document.querySelectorAll(".stand-loading, .stand-mini").forEach((el) => {
     drawStaticFrameToContainer(el, firstFrame);
   });
@@ -272,27 +266,9 @@ function resolveCharSpriteImage(charId = currentCharId, onLoaded) {
     (mainCanvas) => {
       if (currentCharId !== targetId) return;
       activeMainCanvas = mainCanvas;
-
-      if (profile.inbetweenSources) {
-        loadFirstAvailableCanvas(
-          profile.inbetweenSources,
-          profile.inbetweenCols || 4,
-          profile.inbetweenRows || 2,
-          `${targetId}_inbetween`,
-          (inbetweenCanvas) => {
-            if (currentCharId !== targetId) return;
-            activeInbetweenCanvas = inbetweenCanvas;
-            renderAllStaticPreviews();
-            setCharacterState("idle");
-            if (onLoaded) onLoaded();
-          }
-        );
-      } else {
-        activeInbetweenCanvas = null;
-        renderAllStaticPreviews();
-        setCharacterState("idle");
-        if (onLoaded) onLoaded();
-      }
+      renderAllStaticPreviews();
+      setCharacterState("idle");
+      if (onLoaded) onLoaded();
     }
   );
 }
@@ -308,16 +284,14 @@ window.switchCharacter = (charId, announce = true) => {
   resolveCharSpriteImage(charId, () => {
     if (announce) {
       setCharacterState("happy", profile.switchMsg);
-      sayShortPhrase(profile.switchMsg, false);
+      if (typeof sayShortPhrase === "function") {
+        sayShortPhrase(profile.switchMsg, false);
+      }
     }
   });
 };
 
 function stopExprLoops() {
-  clearInterval(idleExprTimer);
-  clearInterval(talkExprTimer);
-  idleExprTimer = null;
-  talkExprTimer = null;
   if (animRafId !== null) {
     cancelAnimationFrame(animRafId);
     animRafId = null;
@@ -335,7 +309,7 @@ function startSmoothFrameLoop(framesList, stepMs, stateKey) {
   animLastStepTime = performance.now();
 
   const tick = (nowMs) => {
-    if (!activeMainCanvas && !activeInbetweenCanvas) {
+    if (!activeMainCanvas) {
       animRafId = requestAnimationFrame(tick);
       return;
     }
