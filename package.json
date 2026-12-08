@@ -4,12 +4,11 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "start": "npx tsx server.ts",
+    "start": "npx tsx index.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@google/genai": "^1.0.0",
-    "cors": "^2.8.5",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
     "stripe": "^23.2.0",
