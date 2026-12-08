@@ -7,7 +7,7 @@ function hasExistingTransparency(data) {
   return false;
 }
 
-function createPreparedSpriteCanvas(img, gridCols = 4, gridRows = 5) {
+function createPreparedSpriteCanvas(img) {
   const w = img.naturalWidth;
   const h = img.naturalHeight;
   const canvas = document.createElement("canvas");
@@ -27,9 +27,9 @@ function createPreparedSpriteCanvas(img, gridCols = 4, gridRows = 5) {
     const visited = new Uint8Array(w * h);
     const stack = [];
 
-    const isBlackBg = (idx) => {
+    const isOuterBlackBg = (idx) => {
       const p = idx * 4;
-      return data[p] < 42 && data[p + 1] < 42 && data[p + 2] < 46;
+      return data[p] < 24 && data[p + 1] < 24 && data[p + 2] < 28;
     };
 
     const pushIfBg = (x, y) => {
@@ -37,7 +37,7 @@ function createPreparedSpriteCanvas(img, gridCols = 4, gridRows = 5) {
       const idx = y * w + x;
       if (visited[idx]) return;
       visited[idx] = 1;
-      if (isBlackBg(idx)) stack.push(idx);
+      if (isOuterBlackBg(idx)) stack.push(idx);
     };
 
     for (let x = 0; x < w; x++) {
@@ -49,21 +49,6 @@ function createPreparedSpriteCanvas(img, gridCols = 4, gridRows = 5) {
       pushIfBg(w - 1, y);
     }
 
-    for (let c = 1; c < gridCols; c++) {
-      const gx = Math.floor((w * c) / gridCols);
-      for (let y = 0; y < h; y++) {
-        pushIfBg(gx - 2, y);
-        pushIfBg(gx + 2, y);
-      }
-    }
-    for (let r = 1; r < gridRows; r++) {
-      const gy = Math.floor((h * r) / gridRows);
-      for (let x = 0; x < w; x++) {
-        pushIfBg(x, gy - 2);
-        pushIfBg(x, gy + 2);
-      }
-    }
-
     while (stack.length > 0) {
       const idx = stack.pop();
       data[idx * 4 + 3] = 0;
@@ -73,27 +58,6 @@ function createPreparedSpriteCanvas(img, gridCols = 4, gridRows = 5) {
       pushIfBg(x - 1, y);
       pushIfBg(x, y + 1);
       pushIfBg(x, y - 1);
-    }
-
-    for (let y = 1; y < h - 1; y++) {
-      for (let x = 1; x < w - 1; x++) {
-        const idx = y * w + x;
-        const p = idx * 4;
-        if (data[p + 3] === 0) continue;
-
-        const hasTransparentNeighbor =
-          data[(idx - 1) * 4 + 3] === 0 ||
-          data[(idx + 1) * 4 + 3] === 0 ||
-          data[(idx - w) * 4 + 3] === 0 ||
-          data[(idx + w) * 4 + 3] === 0;
-
-        if (hasTransparentNeighbor) {
-          const maxCh = Math.max(data[p], data[p + 1], data[p + 2]);
-          if (maxCh < 75) {
-            data[p + 3] = Math.round((maxCh / 75) * 180);
-          }
-        }
-      }
     }
 
     ctx.putImageData(imageData, 0, 0);
@@ -124,24 +88,23 @@ function getFrameSourceInfo(frameItem) {
   if (!activeMainCanvas) return null;
 
   const spec = normalizeFrameSpec(frameItem);
-  const cols = profile.cols || 8;
-  const rows = profile.rows || 3;
-  const insetRatio = profile.insetRatio || 0;
+  const cols = Math.max(1, profile.cols || 8);
+  const rows = Math.max(1, profile.rows || 3);
 
   const safeCol = Math.max(0, Math.min(cols - 1, spec.col));
   const safeRow = Math.max(0, Math.min(rows - 1, spec.row));
 
-  const cellW = Math.floor(activeMainCanvas.width / cols);
-  const cellH = Math.floor(activeMainCanvas.height / rows);
-  const padX = Math.floor(cellW * insetRatio);
-  const padY = Math.floor(cellH * insetRatio);
+  const x0 = Math.round((safeCol * activeMainCanvas.width) / cols);
+  const x1 = Math.round(((safeCol + 1) * activeMainCanvas.width) / cols);
+  const y0 = Math.round((safeRow * activeMainCanvas.height) / rows);
+  const y1 = Math.round(((safeRow + 1) * activeMainCanvas.height) / rows);
 
   return {
     canvas: activeMainCanvas,
-    sx: safeCol * cellW + padX,
-    sy: safeRow * cellH + padY,
-    sw: Math.max(1, cellW - padX * 2),
-    sh: Math.max(1, cellH - padY * 2),
+    sx: x0,
+    sy: y0,
+    sw: Math.max(1, x1 - x0),
+    sh: Math.max(1, y1 - y0),
   };
 }
 
@@ -184,7 +147,7 @@ function renderSmoothSpriteFrame(containerEl, currFrameItem, nowMs, stateKey) {
       : 1 + Math.sin(phase) * 0.01;
 
   const listeningOffsetY =
-    currentCharId === "koi" && stateKey === "listening" ? -6 : 0;
+    currentCharId === "koi" && stateKey === "listening" ? -4 : 0;
 
   const bobY =
     stateKey === "thinking"
@@ -225,7 +188,7 @@ function renderAllStaticPreviews() {
   });
 }
 
-function loadFirstAvailableCanvas(sourcesList, gridCols, gridRows, cacheKey, onDone) {
+function loadFirstAvailableCanvas(sourcesList, cacheKey, onDone) {
   if (!Array.isArray(sourcesList) || !sourcesList.length) {
     if (onDone) onDone(null);
     return;
@@ -243,7 +206,7 @@ function loadFirstAvailableCanvas(sourcesList, gridCols, gridRows, cacheKey, onD
     const src = sourcesList[index];
     const probe = new Image();
     probe.onload = () => {
-      const prepared = createPreparedSpriteCanvas(probe, gridCols, gridRows);
+      const prepared = createPreparedSpriteCanvas(probe);
       spriteSheetCache[cacheKey] = prepared;
       if (onDone) onDone(prepared);
     };
@@ -260,8 +223,6 @@ function resolveCharSpriteImage(charId = currentCharId, onLoaded) {
 
   loadFirstAvailableCanvas(
     profile.sources,
-    profile.cols,
-    profile.rows,
     `${targetId}_main`,
     (mainCanvas) => {
       if (currentCharId !== targetId) return;
