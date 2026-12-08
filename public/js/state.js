@@ -68,10 +68,10 @@ const CHARACTER_PROFILES = {
   koi: {
     id: "koi",
     name: "コイロボ",
-    sources: ["./koiai.png"],
+    sources: ["./koiai.png", "./koiai.jpg", "./koiai_3.jpg"],
     cols: 8,
     rows: 3,
-    insetRatio: 0.02,
+    insetRatio: 0.03,
     frames: {
       idle: [
         [0, 0], [1, 0], [2, 0], [3, 0],
@@ -87,7 +87,6 @@ const CHARACTER_PROFILES = {
       ],
       thinking: [
         [2, 1], [3, 1], [4, 1], [5, 1],
-        [6, 1], [7, 1],
       ],
       happy: [
         [0, 2], [2, 2], [4, 2], [6, 2],
@@ -197,7 +196,9 @@ function setCharacterState(state, bubbleText) {
 
   if (state === "listening") {
     if (avatar) avatar.classList.add("char-listening");
-    startSmoothFrameLoop(profile.frames.listening, 380, "listening");
+    if (typeof startSmoothFrameLoop === "function") {
+      startSmoothFrameLoop(profile.frames.listening, 380, "listening");
+    }
     if (badge) {
       badge.textContent = "👂 聞き取り中";
       badge.className = "text-[10px] font-bold px-2.5 py-1 rounded-full bg-indigo-100 text-indigo-700";
@@ -205,14 +206,18 @@ function setCharacterState(state, bubbleText) {
   } else if (state === "speaking") {
     if (avatar) avatar.classList.add("char-speaking");
     if (replyAvatar) replyAvatar.classList.add("char-speaking");
-    startSmoothFrameLoop(profile.frames.speaking, 240, "speaking");
+    if (typeof startSmoothFrameLoop === "function") {
+      startSmoothFrameLoop(profile.frames.speaking, 240, "speaking");
+    }
     if (badge) {
       badge.textContent = "💬 お話し中";
       badge.className = "text-[10px] font-bold px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-700";
     }
   } else if (state === "thinking") {
     if (avatar) avatar.classList.add("char-idle");
-    startSmoothFrameLoop(profile.frames.thinking, 400, "thinking");
+    if (typeof startSmoothFrameLoop === "function") {
+      startSmoothFrameLoop(profile.frames.thinking, 400, "thinking");
+    }
     if (badge) {
       badge.textContent = "🔍 考え中";
       badge.className = "text-[10px] font-bold px-2.5 py-1 rounded-full bg-amber-100 text-amber-800";
@@ -220,18 +225,22 @@ function setCharacterState(state, bubbleText) {
   } else if (state === "happy") {
     if (avatar) avatar.classList.add("char-happy");
     if (replyAvatar) replyAvatar.classList.add("char-happy");
-    startSmoothFrameLoop(
-      profile.frames.happy || profile.frames.speaking,
-      300,
-      "happy"
-    );
+    if (typeof startSmoothFrameLoop === "function") {
+      startSmoothFrameLoop(
+        profile.frames.happy || profile.frames.speaking,
+        300,
+        "happy"
+      );
+    }
     if (badge) {
       badge.textContent = "✨ 到着・完了！";
       badge.className = "text-[10px] font-bold px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800";
     }
   } else if (state === "error") {
     if (avatar) avatar.classList.add("char-idle");
-    startSmoothFrameLoop(profile.frames.error, 420, "error");
+    if (typeof startSmoothFrameLoop === "function") {
+      startSmoothFrameLoop(profile.frames.error, 420, "error");
+    }
     if (badge) {
       badge.textContent = "⚠️ エラー";
       badge.className = "text-[10px] font-bold px-2.5 py-1 rounded-full bg-rose-100 text-rose-700";
@@ -239,7 +248,9 @@ function setCharacterState(state, bubbleText) {
   } else {
     if (avatar) avatar.classList.add("char-idle");
     if (replyAvatar) replyAvatar.classList.add("char-idle");
-    startIdleAnimation();
+    if (typeof startIdleAnimation === "function") {
+      startIdleAnimation();
+    }
     if (badge) {
       badge.textContent = stepNavActive ? `🧭 ステップ${currentStepIndex + 1}` : "待機中";
       badge.className = stepNavActive
@@ -298,7 +309,7 @@ function saveSettingsModal() {
   if ($("modalHandsFree")) syncHandsFree($("modalHandsFree").checked);
 
   const charChanged = charChecked && charChecked.value !== currentCharId;
-  if (charChanged) {
+  if (charChanged && typeof window.switchCharacter === "function") {
     window.switchCharacter(charChecked.value, false);
   }
 
