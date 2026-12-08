@@ -28,31 +28,41 @@ function getFrameSourceInfo(frameItem) {
   if (!activeMainCanvas) return null;
 
   const spec = normalizeFrameSpec(frameItem);
-  // ★ 変える数値①：画像の列数・行数・内側余白（0.06〜0.10 で調整）
   const cols = Math.max(1, profile.cols || 8);
   const rows = Math.max(1, profile.rows || 3);
-  const insetRatio = 0.08;
 
   const safeCol = Math.max(0, Math.min(cols - 1, spec.col));
   const safeRow = Math.max(0, Math.min(rows - 1, spec.row));
 
-  const cellW = activeMainCanvas.width / cols;
-  const cellH = activeMainCanvas.height / rows;
+  const sheetW = activeMainCanvas.width;
+  const sheetH = activeMainCanvas.height;
 
-  const padX = cellW * insetRatio;
-  const padY = cellH * insetRatio;
+  const slotW = sheetW / cols;
+  const slotH = sheetH / rows;
+
+  // 各コマの中心座標
+  const centerX = (safeCol + 0.5) * slotW;
+  const centerY = (safeRow + 0.5) * slotH;
+
+  // 隣コマ・上下段の映り込みを防ぐ切り出し幅・高さ（必要に応じて 0.55〜0.75 で調整）
+  const cropRatioX = profile.cropRatioX ?? 0.62;
+  const cropRatioY = profile.cropRatioY ?? 0.78;
+
+  const sw = Math.max(1, Math.round(slotW * cropRatioX));
+  const sh = Math.max(1, Math.round(slotH * cropRatioY));
+  const sx = Math.max(0, Math.min(sheetW - sw, Math.round(centerX - sw * 0.5)));
+  const sy = Math.max(0, Math.min(sheetH - sh, Math.round(centerY - sh * 0.5)));
 
   return {
     canvas: activeMainCanvas,
-    sx: Math.round(safeCol * cellW + padX),
-    sy: Math.round(safeRow * cellH + padY),
-    sw: Math.max(1, Math.round(cellW - padX * 2)),
-    sh: Math.max(1, Math.round(cellH - padY * 2)),
+    sx,
+    sy,
+    sw,
+    sh,
   };
 }
 
 function getOrCreateSingleCanvas(containerEl) {
-  // ★ 変える数値②：コンテナ内の古い要素を消して Canvas を1つだけ使う
   let canvas = containerEl.querySelector("canvas.sprite-single-canvas");
   if (!canvas) {
     containerEl.innerHTML = "";
@@ -76,7 +86,6 @@ function drawSingleFrame(containerEl, frameItem, offsetY = 0) {
   const canvas = getOrCreateSingleCanvas(containerEl);
   const ctx = canvas.getContext("2d");
 
-  // ★ 変える数値③：毎回 Canvas 全体をクリアしてから1枚だけ描画
   ctx.clearRect(0, 0, canvas.width, canvas.height);
 
   const scale = Math.min(canvas.width / info.sw, canvas.height / info.sh);
