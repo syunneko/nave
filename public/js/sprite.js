@@ -90,7 +90,7 @@ function getFrameSourceInfo(frameItem) {
   const spec = normalizeFrameSpec(frameItem);
   const cols = Math.max(1, profile.cols || 8);
   const rows = Math.max(1, profile.rows || 3);
-  const insetRatio = Math.max(0, Math.min(0.25, Number(profile.insetRatio || 0)));
+  const insetRatio = Math.max(0.03, Math.min(0.25, Number(profile.insetRatio || 0.04)));
 
   const safeCol = Math.max(0, Math.min(cols - 1, spec.col));
   const safeRow = Math.max(0, Math.min(rows - 1, spec.row));
