@@ -507,7 +507,7 @@ out center tags;
           kind: "bus_stop",
           name: rawName,
           distanceMeters,
-          operator,
+          operator: operator || prev?.operator,
         });
       }
     }
@@ -643,10 +643,9 @@ function buildFallbackRoutes(
   const concreteLine = topStation?.operator
     ? `${topStation.operator}`
     : guessed.lineName;
-  const nextDepText =
-    topStation?.upcomingDeparturesJst?.[0]
-      ? `次は${topStation.upcomingDeparturesJst[0]}発に間に合います`
-      : `${concreteStation}へ向かいます`;
+  const nextDepText = topStation?.upcomingDeparturesJst?.[0]
+    ? `次は${topStation.upcomingDeparturesJst[0]}発に間に合います`
+    : `${concreteStation}へ向かいます`;
 
   const concreteBusStop = topBus?.name || guessed.busStopName;
   const concreteBusWalkMin = topBus?.walkMinutes ?? 4;
@@ -674,7 +673,7 @@ function buildFallbackRoutes(
         durationMinutes: 15,
         boardAt: startStation,
         alightAt: "博多駅",
-        note: `目安約300円・博多駅へ`,
+        note: "目安約300円・博多駅へ",
       });
     }
 
@@ -1237,7 +1236,11 @@ app.post("/api/search", async (req, res) => {
   }
 });
 
-app.get("*", (_req, res) => {
+app.get("*", (req, res) => {
+  if (path.extname(req.path)) {
+    res.status(404).end();
+    return;
+  }
   res.sendFile(path.join(__dirname, "public", "index.html"));
 });
 
