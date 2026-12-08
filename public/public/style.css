@@ -1,0 +1,135 @@
+body {
+  background: #f8fafc radial-gradient(#e2e8f0 1px, transparent 1px) 0 0 / 24px 24px;
+  overflow-x: hidden;
+}
+
+@keyframes pulseDot {
+  0%, 80%, 100% {
+    transform: scale(0.75);
+    opacity: 0.45;
+  }
+  40% {
+    transform: scale(1.1);
+    opacity: 1;
+  }
+}
+
+.speaking-dot {
+  animation: pulseDot 1.2s infinite ease-in-out;
+}
+.speaking-dot:nth-child(2) {
+  animation-delay: 0.2s;
+}
+.speaking-dot:nth-child(3) {
+  animation-delay: 0.4s;
+}
+
+@keyframes micPulse {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(56, 189, 248, 0.55);
+  }
+  50% {
+    box-shadow: 0 0 0 12px rgba(56, 189, 248, 0);
+  }
+}
+
+.mic-listening {
+  animation: micPulse 1.4s infinite;
+}
+
+@keyframes charFloat {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-7px);
+  }
+}
+
+@keyframes charGlow {
+  0%, 100% {
+    filter: drop-shadow(0 6px 12px rgba(14, 165, 233, 0.45));
+    transform: scale(1);
+  }
+  50% {
+    filter: drop-shadow(0 8px 22px rgba(79, 70, 229, 0.85));
+    transform: scale(1.05);
+  }
+}
+
+@keyframes charTalk {
+  0%, 100% {
+    transform: translateY(0px) scale(1);
+  }
+  30% {
+    transform: translateY(-6px) scale(1.04);
+  }
+  60% {
+    transform: translateY(-1px) scale(0.99);
+  }
+}
+
+.char-idle {
+  animation: charFloat 2.4s ease-in-out infinite;
+  filter: drop-shadow(0 10px 14px rgba(15, 23, 42, 0.14));
+}
+
+.char-listening {
+  animation: charGlow 1.3s ease-in-out infinite;
+}
+
+.char-speaking {
+  animation: charTalk 0.55s ease-in-out infinite;
+  filter: drop-shadow(0 10px 16px rgba(14, 165, 233, 0.28));
+}
+
+/* キャラ背後のスポットライト演出 */
+.char-stage-glow {
+  position: absolute;
+  width: 220px;
+  height: 220px;
+  border-radius: 9999px;
+  background: radial-gradient(circle, rgba(125, 211, 252, 0.5) 0%, rgba(165, 180, 252, 0.25) 48%, rgba(255, 255, 255, 0) 72%);
+  pointer-events: none;
+}
+
+/* DEMO-stand_2.png 8列×4行 スプライト（黒背景透過） */
+.stand-sprite,
+.stand-loading,
+.stand-sm,
+.stand-mini {
+  background-image: url("./DEMO-stand_2.png");
+  background-size: 800% 540%;
+  background-position: 0% 3.5%;
+  background-repeat: no-repeat;
+  background-color: transparent;
+}
+
+/* スマホでは大きく前面にアピール、PCでも存在感あるサイズ */
+.stand-sprite {
+  width: 210px;
+  height: 216px;
+}
+
+@media (min-width: 640px) {
+  .stand-sprite {
+    width: 184px;
+    height: 190px;
+  }
+}
+
+.stand-loading {
+  width: 96px;
+  height: 100px;
+  animation: charFloat 0.9s ease-in-out infinite;
+}
+
+.stand-sm {
+  width: 46px;
+  height: 48px;
+}
+
+.stand-mini {
+  width: 36px;
+  height: 38px;
+}
