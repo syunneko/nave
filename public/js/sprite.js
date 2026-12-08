@@ -90,6 +90,7 @@ function getFrameSourceInfo(frameItem) {
   const spec = normalizeFrameSpec(frameItem);
   const cols = Math.max(1, profile.cols || 8);
   const rows = Math.max(1, profile.rows || 3);
+  const insetRatio = Math.max(0, Math.min(0.25, Number(profile.insetRatio || 0)));
 
   const safeCol = Math.max(0, Math.min(cols - 1, spec.col));
   const safeRow = Math.max(0, Math.min(rows - 1, spec.row));
@@ -99,12 +100,17 @@ function getFrameSourceInfo(frameItem) {
   const y0 = Math.round((safeRow * activeMainCanvas.height) / rows);
   const y1 = Math.round(((safeRow + 1) * activeMainCanvas.height) / rows);
 
+  const cellW = Math.max(1, x1 - x0);
+  const cellH = Math.max(1, y1 - y0);
+  const padX = Math.floor(cellW * insetRatio);
+  const padY = Math.floor(cellH * insetRatio);
+
   return {
     canvas: activeMainCanvas,
-    sx: x0,
-    sy: y0,
-    sw: Math.max(1, x1 - x0),
-    sh: Math.max(1, y1 - y0),
+    sx: x0 + padX,
+    sy: y0 + padY,
+    sw: Math.max(1, cellW - padX * 2),
+    sh: Math.max(1, cellH - padY * 2),
   };
 }
 
