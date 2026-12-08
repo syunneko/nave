@@ -93,60 +93,79 @@ const CHARACTER_PROFILES = {
     id: "koi",
     name: "コイロボ",
     cols: 8,
-    rows: 6,
-    insetRatio: 0.065,
-    topRatio: -0.08,
-    bottomRatio: 0.11,
+    rows: 3,
+    insetRatio: 0.03,
+    topRatio: 0.01,
+    bottomRatio: 0.01,
     sources: [
+      "./koiai_2.jpg",
+      "./koiai.jpg",
       "./koiai.png",
       "./koiai_4.jpg",
-      "./koiai_2.jpg",
       "./koiai_4.png",
       "./koiai_3.jpg",
-      "./koiai.jpg",
       "./koi.jpg",
       "./koi.png",
     ],
     frames: {
+      // 待機画面：まっすぐ前を向いて目・口・しっぽが動く（1行目 / row: 0）
       idle: [
-        { col: 0, row: 2 },
-        { col: 0, row: 2 },
-        { col: 1, row: 2 },
-        { col: 0, row: 2 },
-        { col: 0, row: 2 },
-        { col: 1, row: 2 },
+        { col: 0, row: 0 },
+        { col: 1, row: 0 },
+        { col: 2, row: 0 },
+        { col: 3, row: 0 },
+        { col: 4, row: 0 },
+        { col: 5, row: 0 },
+        { col: 6, row: 0 },
+        { col: 7, row: 0 },
       ],
+      // 聞き取り中も正面待機フレーム（1行目 / row: 0）
       listening: [
-        { col: 0, row: 2 },
-        { col: 0, row: 2 },
-        { col: 1, row: 2 },
-        { col: 0, row: 2 },
+        { col: 0, row: 0 },
+        { col: 1, row: 0 },
+        { col: 2, row: 0 },
+        { col: 3, row: 0 },
+        { col: 4, row: 0 },
+        { col: 5, row: 0 },
+        { col: 6, row: 0 },
+        { col: 7, row: 0 },
       ],
-      speaking: [
-        { col: 0, row: 3 },
-        { col: 1, row: 3 },
-        { col: 2, row: 3 },
-        { col: 3, row: 3 },
-        { col: 2, row: 3 },
-        { col: 1, row: 3 },
-      ],
+      // 考えるエモート（2行目 / row: 1）
       thinking: [
+        { col: 0, row: 1 },
+        { col: 1, row: 1 },
+        { col: 2, row: 1 },
+        { col: 3, row: 1 },
+        { col: 4, row: 1 },
+        { col: 5, row: 1 },
+        { col: 6, row: 1 },
+        { col: 7, row: 1 },
+      ],
+      // 話し出すエモート（3行目 / row: 2）
+      speaking: [
         { col: 0, row: 2 },
         { col: 1, row: 2 },
-        { col: 0, row: 2 },
-        { col: 1, row: 2 },
+        { col: 2, row: 2 },
+        { col: 3, row: 2 },
+        { col: 4, row: 2 },
+        { col: 5, row: 2 },
+        { col: 6, row: 2 },
+        { col: 7, row: 2 },
       ],
       happy: [
-        { col: 0, row: 4 },
-        { col: 1, row: 4 },
-        { col: 2, row: 4 },
-        { col: 4, row: 4 },
-        { col: 5, row: 4 },
+        { col: 0, row: 2 },
+        { col: 1, row: 2 },
+        { col: 2, row: 2 },
+        { col: 3, row: 2 },
+        { col: 4, row: 2 },
+        { col: 5, row: 2 },
+        { col: 6, row: 2 },
+        { col: 7, row: 2 },
       ],
       error: [
-        { col: 0, row: 5 },
-        { col: 2, row: 5 },
-        { col: 4, row: 5 },
+        { col: 0, row: 1 },
+        { col: 2, row: 1 },
+        { col: 4, row: 1 },
       ],
     },
     pitch: 0.78,
@@ -971,7 +990,7 @@ function drawStaticFrameToContainer(containerEl, frameItem) {
 }
 
 function renderAllStaticPreviews() {
-  const firstFrame = getCharProfile().frames.idle?.[0] || { col: 0, row: 2 };
+  const firstFrame = getCharProfile().frames.idle?.[0] || { col: 0, row: 0 };
   document.querySelectorAll(".stand-loading, .stand-mini").forEach((el) => {
     drawStaticFrameToContainer(el, firstFrame);
   });
@@ -1097,7 +1116,7 @@ function startSmoothFrameLoop(framesList, stepMs, stateKey) {
 }
 
 function startIdleAnimation() {
-  const stepMs = currentCharId === "koi" ? 360 : 460;
+  const stepMs = currentCharId === "koi" ? 320 : 460;
   startSmoothFrameLoop(getCharProfile().frames.idle, stepMs, "idle");
 }
 
@@ -1128,7 +1147,7 @@ function setCharacterState(state, bubbleText) {
 
   if (state === "listening") {
     if (avatar) avatar.classList.add("char-listening");
-    startSmoothFrameLoop(profile.frames.listening, 380, "listening");
+    startSmoothFrameLoop(profile.frames.listening, 340, "listening");
     if (badge) {
       badge.textContent = "👂 聞き取り中";
       badge.className =
@@ -1137,7 +1156,7 @@ function setCharacterState(state, bubbleText) {
   } else if (state === "speaking") {
     if (avatar) avatar.classList.add("char-speaking");
     if (replyAvatar) replyAvatar.classList.add("char-speaking");
-    startSmoothFrameLoop(profile.frames.speaking, 240, "speaking");
+    startSmoothFrameLoop(profile.frames.speaking, 220, "speaking");
     if (badge) {
       badge.textContent = "💬 お話し中";
       badge.className =
@@ -1145,7 +1164,7 @@ function setCharacterState(state, bubbleText) {
     }
   } else if (state === "thinking") {
     if (avatar) avatar.classList.add("char-idle");
-    startSmoothFrameLoop(profile.frames.thinking, 400, "thinking");
+    startSmoothFrameLoop(profile.frames.thinking, 360, "thinking");
     if (badge) {
       badge.textContent = "🔍 考え中";
       badge.className =
@@ -1156,7 +1175,7 @@ function setCharacterState(state, bubbleText) {
     if (replyAvatar) replyAvatar.classList.add("char-happy");
     startSmoothFrameLoop(
       profile.frames.happy || profile.frames.speaking,
-      300,
+      260,
       "happy"
     );
     if (badge) {
