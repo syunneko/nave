@@ -19,8 +19,14 @@ const geminiApiKey =
 const ai = geminiApiKey ? new GoogleGenAI({ apiKey: geminiApiKey }) : null;
 const MODEL_NAME = process.env.GEMINI_MODEL || "gemini-2.5-flash";
 
+// .env の SUBSCRIPTION_ENABLED=false でサブスクなしテストモード（無制限）になる
+const SUBSCRIPTION_ENABLED =
+  String(process.env.SUBSCRIPTION_ENABLED ?? "true").trim().toLowerCase() !==
+  "false";
+
 const stripeSecretKey = (process.env.STRIPE_SECRET_KEY || "").trim();
-const stripe = stripeSecretKey ? new Stripe(stripeSecretKey) : null;
+const stripe =
+  SUBSCRIPTION_ENABLED && stripeSecretKey ? new Stripe(stripeSecretKey) : null;
 
 const FREE_PLAN_LIMIT = 5;
 const usageStore = new Map<string, number>();
@@ -82,11 +88,13 @@ function getCheckoutSessionId(req: Request): string {
 }
 
 async function verifyStripeSessionActive(sessionId: string): Promise<boolean> {
+  if (!SUBSCRIPTION_ENABLED) return true;
+
   const trimmed = sessionId.trim();
   if (!trimmed) return false;
 
   if (!stripe) {
-    return trimmed.startsWith("cs_");
+    return false;
   }
 
   try {
@@ -117,6 +125,9 @@ function checkAndIncrementFreeUsage(clientId: string): {
   allowed: boolean;
   remaining: number;
 } {
+  if (!SUBSCRIPTION_ENABLED) {
+    return { allowed: true, remaining: 9999 };
+  }
   const used = usageStore.get(clientId) ?? 0;
   if (used >= FREE_PLAN_LIMIT) {
     return { allowed: false, remaining: 0 };
@@ -436,15 +447,31 @@ async function generateGeneralChat(params: {
   );
 }
 
+app.get("/api/config", (_req: Request, res: Response) => {
+  res.json({
+    subscriptionEnabled: SUBSCRIPTION_ENABLED,
+    freePlanLimit: FREE_PLAN_LIMIT,
+    stripeConfigured: Boolean(stripe),
+  });
+});
+
 app.post(
   "/api/create-checkout-session",
   async (req: Request, res: Response) => {
     try {
+      if (!SUBSCRIPTION_ENABLED) {
+        return res.status(400).json({
+          error: "SUBSCRIPTION_DISABLED",
+          message:
+            "現在サブスクなしのテストモード（SUBSCRIPTION_ENABLED=false）で動作中です。",
+        });
+      }
+
       if (!stripe) {
         return res.status(500).json({
           error: "STRIPE_NOT_CONFIGURED",
           message:
-            "STRIPE_SECRET_KEY が設定されていません。.env またはサーバー環境変数を確認してください。",
+            "STRIPE_SECRET_KEY が設定されていません。.env を確認してください。",
         });
       }
 
@@ -514,6 +541,13 @@ app.get(
   "/api/verify-checkout-session",
   async (req: Request, res: Response) => {
     try {
+      if (!SUBSCRIPTION_ENABLED) {
+        return res.json({
+          active: true,
+          subscriptionEnabled: false,
+        });
+      }
+
       const sessionId = getCheckoutSessionId(req);
       if (!sessionId) {
         return res.status(400).json({
@@ -527,6 +561,7 @@ app.get(
       return res.json({
         active,
         sessionId,
+        subscriptionEnabled: true,
       });
     } catch (err) {
       console.error("/api/verify-checkout-session error:", err);
@@ -543,10 +578,14 @@ app.post("/api/chat", async (req: Request, res: Response) => {
   try {
     const clientId = getClientId(req);
     const sessionId = getCheckoutSessionId(req);
-    const pro = sessionId ? await verifyStripeSessionActive(sessionId) : false;
+    const pro = !SUBSCRIPTION_ENABLED
+      ? true
+      : sessionId
+        ? await verifyStripeSessionActive(sessionId)
+        : false;
 
     let remaining = FREE_PLAN_LIMIT;
-    if (!pro) {
+    if (SUBSCRIPTION_ENABLED && !pro) {
       const usage = checkAndIncrementFreeUsage(clientId);
       if (!usage.allowed) {
         return res.status(402).json({
@@ -584,8 +623,9 @@ app.post("/api/chat", async (req: Request, res: Response) => {
       return res.json({
         reply,
         routePlan,
-        remaining,
+        remaining: SUBSCRIPTION_ENABLED ? remaining : 9999,
         isPro: pro,
+        subscriptionEnabled: SUBSCRIPTION_ENABLED,
       });
     }
 
@@ -598,8 +638,9 @@ app.post("/api/chat", async (req: Request, res: Response) => {
     return res.json({
       reply,
       routePlan: null,
-      remaining,
+      remaining: SUBSCRIPTION_ENABLED ? remaining : 9999,
       isPro: pro,
+      subscriptionEnabled: SUBSCRIPTION_ENABLED,
     });
   } catch (err) {
     console.error("/api/chat error:", err);
@@ -647,10 +688,13 @@ app.get("/api/health", (_req: Request, res: Response) => {
   res.json({
     ok: true,
     model: MODEL_NAME,
+    subscriptionEnabled: SUBSCRIPTION_ENABLED,
     stripeConfigured: Boolean(stripe),
   });
 });
 
 app.listen(PORT, () => {
-  console.log(`Server listening on http://localhost:${PORT}`);
+  console.log(
+    `Server listening on http://localhost:${PORT} (SUBSCRIPTION_ENABLED=${SUBSCRIPTION_ENABLED})`
+  );
 });

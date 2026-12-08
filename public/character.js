@@ -16,6 +16,7 @@ function getOrCreateClientId() {
 }
 
 const clientId = getOrCreateClientId();
+let subscriptionEnabled = true;
 let freeUsageCount = Math.max(
   0,
   Number(localStorage.getItem(STORAGE_KEY_USAGE_COUNT) || "0") || 0
@@ -47,15 +48,7 @@ const CHARACTER_PROFILES = {
   robo: {
     id: "robo",
     name: "ナビロボ",
-    sources: [
-      "./DEMO-stand_2.png",
-      "./DEMO-stand_2.jpg",
-      "./DEMO-stand_2.jpeg",
-      "./Chara-Stand.png",
-      "./Chara-Stand.jpg",
-      "./DEMO-stand.png",
-      "./DEMO-stand.jpg",
-    ],
+    sources: ["./DEMO-stand_2.png"],
     cols: 8,
     rows: 4,
     insetRatio: 0,
@@ -92,21 +85,12 @@ const CHARACTER_PROFILES = {
   koi: {
     id: "koi",
     name: "コイロボ",
+    sources: ["./koiai.png"],
     cols: 8,
     rows: 3,
     insetRatio: 0.03,
     topRatio: 0.01,
     bottomRatio: 0.01,
-    sources: [
-      "./koiai_2.jpg",
-      "./koiai.jpg",
-      "./koiai.png",
-      "./koiai_4.jpg",
-      "./koiai_4.png",
-      "./koiai_3.jpg",
-      "./koi.jpg",
-      "./koi.png",
-    ],
     frames: {
       // 待機画面：まっすぐ前を向いて目・口・しっぽが動く（1行目 / row: 0）
       idle: [
@@ -195,15 +179,16 @@ function getApiHeaders() {
 }
 
 window.getApiHeaders = getApiHeaders;
-window.isProSubscriber = () => isProSubscriber;
+window.isProSubscriber = () => !subscriptionEnabled || isProSubscriber;
 
 function canUseService() {
+  if (!subscriptionEnabled) return true;
   if (isProSubscriber) return true;
   return freeUsageCount < FREE_PLAN_LIMIT;
 }
 
 function recordServiceUsage(serverRemaining) {
-  if (isProSubscriber) {
+  if (!subscriptionEnabled || isProSubscriber) {
     updateSubscriptionUI();
     return;
   }
@@ -228,7 +213,20 @@ function setSubscriptionActive(sessionId, active) {
   updateSubscriptionUI();
 }
 
+async function fetchServerConfig() {
+  try {
+    const res = await fetch("/api/config");
+    if (!res.ok) return;
+    const cfg = await res.json();
+    subscriptionEnabled = cfg.subscriptionEnabled !== false;
+    updateSubscriptionUI();
+  } catch (err) {
+    console.warn("Failed to load /api/config:", err);
+  }
+}
+
 async function verifyAndApplyCheckoutSession(sessionId) {
+  if (!subscriptionEnabled) return true;
   if (!sessionId) return false;
   try {
     const res = await fetch(
@@ -253,6 +251,10 @@ async function verifyAndApplyCheckoutSession(sessionId) {
 }
 
 async function startSubscriptionCheckout() {
+  if (!subscriptionEnabled) {
+    alert("現在サブスクなしのテストモード（制限なし）で動作中です。");
+    return;
+  }
   try {
     const res = await fetch("/api/create-checkout-session", {
       method: "POST",
@@ -323,6 +325,7 @@ function ensureSubscriptionModal() {
 }
 
 function showSubscriptionPaywall(announceVoice = false) {
+  if (!subscriptionEnabled) return;
   const modal = ensureSubscriptionModal();
   modal.classList.remove("hidden");
   const msg =
@@ -362,6 +365,25 @@ function ensureSettingsSubscriptionCard() {
 
 function updateSubscriptionUI() {
   ensureSettingsSubscriptionCard();
+
+  if (!subscriptionEnabled) {
+    if ($("settingsPlanBadge")) {
+      $("settingsPlanBadge").textContent = "🧪 テストモード（無制限）";
+    }
+    if ($("settingsPlanDesc")) {
+      $("settingsPlanDesc").textContent =
+        "現在サブスクなしのテストモード（SUBSCRIPTION_ENABLED=false）のため、回数制限なしで利用できます。";
+    }
+    if ($("settingsSubscribeBtn")) {
+      $("settingsSubscribeBtn").classList.add("hidden");
+    }
+    const existingPill = $("planStatusPill");
+    if (existingPill) {
+      existingPill.textContent = "🧪 テストモード（制限なし）";
+    }
+    return;
+  }
+
   const remaining = Math.max(0, FREE_PLAN_LIMIT - freeUsageCount);
   const badgeText = isProSubscriber
     ? "👑 月額500円プラン（無制限）"
@@ -1211,8 +1233,11 @@ function setCharacterState(state, bubbleText) {
 }
 
 window.addEventListener("DOMContentLoaded", async () => {
+  await fetchServerConfig();
   updateSubscriptionUI();
   resolveCharSpriteImage(currentCharId);
+
+  if (!subscriptionEnabled) return;
 
   const params = new URLSearchParams(window.location.search);
   const urlSessionId =
