@@ -3,352 +3,125 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>ナビロボ｜おしゃべり＆乗り換え案内</title>
-  <script src="https://cdn.tailwindcss.com"></script>
-  <style>
-    @keyframes char-float {
-      0%, 100% { transform: translateY(0px) scale(1); }
-      50% { transform: translateY(-6px) scale(1.015); }
-    }
-    @keyframes char-listen-pulse {
-      0%, 100% { transform: translateY(0px) scale(1); }
-      50% { transform: translateY(-8px) scale(1.03); }
-    }
-    @keyframes char-talk-bounce {
-      0%, 100% { transform: translateY(0px) scale(1); }
-      50% { transform: translateY(-5px) scale(1.025); }
-    }
-    @keyframes mic-ring {
-      0% { box-shadow: 0 0 0 0 rgba(79, 70, 229, 0.45); }
-      70% { box-shadow: 0 0 0 14px rgba(79, 70, 229, 0); }
-      100% { box-shadow: 0 0 0 0 rgba(79, 70, 229, 0); }
-    }
-
-    .char-idle { animation: char-float 3s ease-in-out infinite; }
-    .char-listening { animation: char-listen-pulse 1.15s ease-in-out infinite; }
-    .char-speaking { animation: char-talk-bounce 0.55s ease-in-out infinite; }
-    .mic-listening { animation: mic-ring 1.5s infinite; }
-
-    .stand-stage {
-      position: relative;
-      width: 100%;
-      height: 240px;
-      border-radius: 1.25rem;
-      overflow: hidden;
-      background:
-        radial-gradient(circle at 50% 24%, rgba(255, 255, 255, 0.96) 0%, rgba(224, 242, 254, 0.85) 48%, rgba(224, 231, 255, 0.92) 100%);
-      border: 1px solid #cbd5e1;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      padding: 8px;
-    }
-
-    .stand-stage::after {
-      content: "";
-      position: absolute;
-      bottom: 8px;
-      left: 50%;
-      transform: translateX(-50%);
-      width: 52%;
-      height: 16px;
-      border-radius: 9999px;
-      background: radial-gradient(ellipse at center, rgba(15, 23, 42, 0.22) 0%, rgba(15, 23, 42, 0) 72%);
-      pointer-events: none;
-    }
-
-    .stand-sprite {
-      position: relative;
-      z-index: 2;
-      width: 210px;
-      height: 210px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      filter: drop-shadow(0 6px 10px rgba(15, 23, 42, 0.14));
-    }
-
-    .stand-loading {
-      width: 72px;
-      height: 72px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      filter: drop-shadow(0 4px 6px rgba(15, 23, 42, 0.14));
-      flex-shrink: 0;
-    }
-
-    .stand-sm {
-      width: 76px;
-      height: 76px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      filter: drop-shadow(0 4px 8px rgba(15, 23, 42, 0.14));
-      flex-shrink: 0;
-    }
-
-    .stand-mini {
-      width: 36px;
-      height: 36px;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      vertical-align: middle;
-      flex-shrink: 0;
-    }
-
-    .sprite-frame-canvas {
-      width: 100%;
-      height: 100%;
-      object-fit: contain;
-      display: block;
-    }
-  </style>
+  <title>ナビロボ・コイロボ 経路・音声案内</title>
+  <link rel="stylesheet" href="./style.css" />
 </head>
-<body class="bg-slate-50 text-slate-800 min-h-screen">
-  <header class="bg-white border-b border-slate-200 sticky top-0 z-20">
-    <div class="max-w-6xl mx-auto px-4 py-3 flex items-center justify-between gap-2">
-      <div class="flex items-center gap-2.5 min-w-0">
-        <span class="stand-mini" aria-hidden="true"></span>
-        <div class="min-w-0">
-          <h1 class="text-base sm:text-lg font-extrabold tracking-tight text-slate-900 truncate">ナビロボ</h1>
-          <p class="text-[11px] text-slate-500 truncate">おしゃべりも経路・料金案内もできる案内キャラ</p>
+<body>
+  <div class="app-shell">
+    <header class="app-header">
+      <div class="brand-group">
+        <span class="brand-badge">TRANSIT AI</span>
+        <h1 class="app-title">経路・音声案内アシスタント</h1>
+      </div>
+
+      <div class="header-actions">
+        <div id="speakingIndicator" class="speaking-indicator hidden">
+          <span class="pulse-dot"></span>
+          <span>読み上げ中</span>
+        </div>
+
+        <button id="charKoiBtn" type="button" class="btn btn-secondary">
+          🐟 コイロボ
+        </button>
+        <button id="charRoboBtn" type="button" class="btn btn-secondary">
+          🤖 ナビロボ
+        </button>
+        <button id="settingsToggleBtn" type="button" class="btn btn-secondary">
+          ⚙️ 設定
+        </button>
+      </div>
+    </header>
+
+    <section id="settingsPanel" class="settings-panel hidden">
+      <div class="settings-grid">
+        <div class="settings-item">
+          <span class="settings-label">音声モード</span>
+          <span id="settingsSummaryVoice" class="settings-value">標準</span>
+        </div>
+        <div class="settings-item">
+          <span class="settings-label">入力モード</span>
+          <span id="settingsSummaryInput" class="settings-value">音声 / テキスト</span>
         </div>
       </div>
 
-      <div class="grid grid-cols-2 bg-slate-100 p-1 rounded-2xl border border-slate-200 shrink-0">
-        <button id="tabVoiceBtn" type="button"
-          class="px-3 py-1.5 rounded-xl text-xs font-extrabold bg-white text-indigo-700 shadow-xs transition">
-          🎙️ 音声で話す
-        </button>
-        <button id="tabInputBtn" type="button"
-          class="px-3 py-1.5 rounded-xl text-xs font-bold text-slate-600 hover:text-slate-900 transition">
-          ⌨️ 文字で入力
+      <div class="settings-controls">
+        <label class="toggle-row">
+          <input id="handsFreeCheckbox" type="checkbox" />
+          <span>ハンズフリー連続聞き取り</span>
+        </label>
+      </div>
+
+      <div class="settings-footer">
+        <button id="saveSettingsBtn" type="button" class="btn btn-primary">
+          設定を保存
         </button>
       </div>
-    </div>
-  </header>
+    </section>
 
-  <main class="max-w-6xl mx-auto px-4 py-5 grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-    <section class="lg:col-span-5 space-y-4">
-      <div id="voiceScreen" class="bg-white rounded-3xl shadow-sm border border-slate-200 p-4 sm:p-5 space-y-4">
-        <div class="flex items-center justify-between gap-2">
-          <span id="charStateBadge"
-            class="text-[10px] font-bold px-2.5 py-1 rounded-full bg-sky-100 text-sky-700">待機中</span>
-          <button id="openSettingsBtn" type="button"
-            class="text-xs font-bold px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 transition">
-            ⚙️ キャラ・条件設定
-          </button>
-        </div>
-
-        <div class="stand-stage">
-          <div id="avatarWrap" class="char-idle w-full h-full flex items-center justify-center">
-            <div id="standSprite" class="stand-sprite" role="img" aria-label="案内キャラクター"></div>
+    <main class="main-grid">
+      <!-- 左側：キャラクター表示・吹き出し・ステップ案内 -->
+      <section class="card stage-card">
+        <div class="stage-top">
+          <span id="charStateBadge" class="status-badge status-idle">待機中</span>
+          <div class="stage-mini-group">
+            <div class="stand-mini" aria-hidden="true"></div>
+            <div class="stand-loading" aria-hidden="true"></div>
           </div>
         </div>
 
-        <div class="bg-indigo-50/80 border border-indigo-100 rounded-2xl px-3.5 py-2.5 text-center">
-          <p id="charBubble" class="text-xs sm:text-sm font-bold text-indigo-950 leading-relaxed">
-            ピピッ♪ ぼくナビロボ！おしゃべりも経路・料金案内も任せてね！
+        <div id="avatarWrap" class="avatar-wrap char-idle">
+          <div id="standSprite" class="stand-sprite"></div>
+        </div>
+
+        <div class="bubble-box">
+          <p id="charBubble" class="char-bubble">
+            うむ、お主か。どこへ向かうのじゃ？道案内も料金もこの長老に任せるがよい。
           </p>
         </div>
 
-        <div class="flex items-center justify-between bg-slate-50 border border-slate-200 rounded-2xl px-3.5 py-2.5">
-          <div>
-            <p class="text-xs font-bold text-slate-800">🔁 続けておしゃべり（ハンズフリー）</p>
-            <p class="text-[11px] text-slate-500">読み上げ後に自動で聞き取りを再開</p>
-          </div>
-          <label class="relative inline-flex items-center cursor-pointer">
-            <input id="handsFreeToggle" type="checkbox" class="sr-only peer" />
-            <div class="w-11 h-6 bg-slate-300 rounded-full peer peer-checked:bg-indigo-600 after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:after:translate-x-full"></div>
-          </label>
-        </div>
-
-        <button id="voiceSearchBtn" type="button"
-          class="w-full py-4 px-5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 active:scale-[0.99] text-white font-extrabold text-base shadow-md transition flex items-center justify-center gap-2">
-          🎙️ ボタンを押して話しかける
-        </button>
-
-        <div id="voiceBox" class="hidden bg-indigo-50/70 border border-indigo-200 rounded-2xl p-3 space-y-1">
-          <p id="voiceStatus" class="text-xs font-bold text-indigo-700">聞き取り準備中...</p>
-          <p id="voiceText" class="text-sm font-bold text-slate-900 min-h-[1.25rem]"></p>
-        </div>
-
-        <div class="bg-slate-50 border border-slate-200 rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs">
-          <span class="text-slate-500 font-semibold shrink-0">現在の設定:</span>
-          <span id="settingsSummaryVoice" class="font-bold text-slate-800 truncate">🤖 ナビロボ ／ ✈️ 使う ／ ⚡ 一番早い</span>
-        </div>
-      </div>
-
-      <div id="inputScreen" class="hidden bg-white rounded-3xl shadow-sm border border-slate-200 p-4 sm:p-5 space-y-4">
-        <div class="flex items-center justify-between gap-2">
-          <h2 class="text-sm font-extrabold text-slate-800">⌨️ 文字で経路・料金検索</h2>
-          <button id="openSettingsInlineBtn" type="button"
-            class="text-xs font-bold px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 transition">
-            ⚙️ キャラ・条件設定
+        <div class="action-row">
+          <button id="voiceBtn" type="button" class="btn btn-primary">
+            🎤 音声で話す
+          </button>
+          <button id="speakBtn" type="button" class="btn btn-secondary">
+            🔊 読み上げ
+          </button>
+          <button id="stopSpeakBtn" type="button" class="btn btn-ghost">
+            ⏹️ 停止
           </button>
         </div>
+      </section>
 
-        <form id="searchForm" class="space-y-3.5">
-          <div>
-            <div class="flex items-center justify-between mb-1">
-              <label for="origin" class="block text-xs font-bold text-slate-600">出発地</label>
-              <button id="gpsBtn" type="button"
-                class="text-xs font-bold text-sky-700 hover:text-sky-800 bg-sky-50 hover:bg-sky-100 px-2.5 py-1 rounded-lg border border-sky-200 transition">
-                📍 現在地を使う
-              </button>
-            </div>
-            <input id="origin" type="text" placeholder="例: 福岡市中央区、六本松駅、博多駅"
-              class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-sky-500" />
-            <span id="gpsStatus" class="hidden text-xs mt-1 block"></span>
+      <!-- 右側：チャット・経路入力・最新応答 -->
+      <section class="card chat-card">
+        <div class="reply-banner">
+          <div id="replyAvatarWrap" class="reply-avatar char-idle">
+            <div id="replyStandSprite" class="reply-sprite"></div>
           </div>
-
-          <div class="flex justify-center">
-            <button id="swapBtn" type="button" title="出発地と目的地を入れ替え"
-              class="text-xs font-semibold text-slate-600 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 px-3 py-1 rounded-full transition">
-              ⇅ 出発地と目的地を入れ替え
-            </button>
+          <div class="reply-text-wrap">
+            <div class="reply-label">最新の案内・応答</div>
+            <p id="latestReplyText" class="reply-text">
+              出発地と目的地を入力するか、マイクボタンを押して話しかけてください（例：「六本松駅から門司港までの行き方」）。
+            </p>
           </div>
+        </div>
 
-          <div>
-            <label for="destination" class="block text-xs font-bold text-slate-600 mb-1">目的地</label>
-            <input id="destination" type="text" required placeholder="例: 大阪、博多駅、天神駅"
-              class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-sky-500" />
-          </div>
+        <div id="chatLog" class="chat-log" aria-live="polite"></div>
 
-          <div>
-            <label for="userNote" class="block text-xs font-bold text-slate-600 mb-1">メモ・到着報告（任意）</label>
-            <input id="userNote" type="text" placeholder="例: 着いたよ、バスに変えて、安く行きたい"
-              class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-sky-500" />
-          </div>
-
-          <div class="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 flex items-center justify-between gap-2 text-xs">
-            <span class="text-slate-500 font-semibold">適用中の設定:</span>
-            <span id="settingsSummaryInput" class="font-bold text-slate-800">🤖 ナビロボ ／ ✈️ 使う ／ ⚡ 一番早い</span>
-          </div>
-
-          <button id="submitBtn" type="submit"
-            class="w-full py-3.5 px-4 rounded-xl bg-sky-600 hover:bg-sky-700 active:scale-[0.99] text-white font-bold text-sm shadow-sm transition">
-            経路と料金を検索する
+        <form id="chatForm" class="chat-form">
+          <input
+            id="chatInput"
+            type="text"
+            class="chat-input"
+            placeholder="行き先や質問を入力（例：博多駅から天神駅まで何分？）"
+            autocomplete="off"
+          />
+          <button id="sendBtn" type="submit" class="btn btn-primary">
+            送信
           </button>
         </form>
-      </div>
-    </section>
-
-    <section id="resultsSection" class="lg:col-span-7 space-y-4">
-      <div id="emptyState" class="bg-white rounded-3xl border border-dashed border-slate-300 p-8 sm:p-10 text-center space-y-2">
-        <p class="text-base font-bold text-slate-700">話しかけるか、行き先と料金を聞いてみよう</p>
-        <p class="text-xs sm:text-sm text-slate-500">
-          「一番近い駅はどこ？」「大阪までいくらで行ける？」「コイロボに変えて」など自由に話しかけられます。
-        </p>
-      </div>
-
-      <div id="loadingState" class="hidden bg-white rounded-3xl border border-slate-200 p-8 text-center space-y-3">
-        <div class="stand-loading char-idle mx-auto" aria-hidden="true"></div>
-        <p class="text-sm font-bold text-slate-700">一番近い駅と料金目安を確認中...</p>
-      </div>
-
-      <div id="errorState" class="hidden bg-rose-50 border border-rose-200 text-rose-800 rounded-2xl p-4 text-sm font-medium"></div>
-
-      <div id="resultContainer" class="hidden space-y-4">
-        <div class="bg-gradient-to-br from-sky-50 via-white to-indigo-50 rounded-3xl border border-sky-200 shadow-sm p-4 sm:p-5 space-y-3">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <div class="flex items-center gap-2.5">
-              <div id="replyAvatarWrap" class="char-idle shrink-0">
-                <div id="replyStandSprite" class="stand-sm" role="img" aria-label="返答中の案内キャラクター"></div>
-              </div>
-              <div>
-                <span class="text-xs font-extrabold text-sky-800 block">案内キャラクターの返答</span>
-                <span id="userQueryBubble" class="text-xs text-slate-500 font-medium"></span>
-              </div>
-            </div>
-            <div class="flex items-center gap-2">
-              <span id="speakingIndicator" class="hidden items-center gap-1.5 text-xs font-bold text-emerald-700 bg-emerald-100 px-2.5 py-1 rounded-full">
-                <span class="w-2 h-2 rounded-full bg-emerald-600 animate-ping"></span>
-                読み上げ中
-              </span>
-              <button id="speakBtn" type="button"
-                class="text-xs font-bold px-3 py-1.5 rounded-xl bg-white hover:bg-sky-100 text-sky-800 border border-sky-200 shadow-2xs transition">
-                🔊 読み上げ
-              </button>
-            </div>
-          </div>
-
-          <p id="aiReplyLead" class="text-sm sm:text-base font-bold text-slate-900 leading-relaxed"></p>
-          <div id="aiReplyHighlights" class="space-y-2"></div>
-        </div>
-
-        <div id="routeCards" class="space-y-4"></div>
-      </div>
-    </section>
-  </main>
-
-  <div id="settingsModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4">
-    <div class="bg-white rounded-3xl border border-slate-200 shadow-xl max-w-md w-full p-5 space-y-4">
-      <div class="flex items-center justify-between border-b border-slate-100 pb-3">
-        <h3 class="text-base font-extrabold text-slate-900">⚙️ キャラ・検索条件の設定</h3>
-        <button id="closeSettingsBtn" type="button"
-          class="text-xs font-bold px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600">
-          ✕ 閉じる
-        </button>
-      </div>
-
-      <div class="space-y-2">
-        <p class="text-xs font-extrabold text-slate-700">🎭 案内キャラクター</p>
-        <div class="grid grid-cols-2 gap-2">
-          <label class="cursor-pointer flex items-center gap-2 p-2.5 rounded-xl border border-slate-200 hover:bg-slate-50">
-            <input type="radio" name="modalCharacter" value="robo" checked class="accent-indigo-600" />
-            <span class="text-xs font-bold text-slate-800">🤖 ナビロボ</span>
-          </label>
-          <label class="cursor-pointer flex items-center gap-2 p-2.5 rounded-xl border border-slate-200 hover:bg-slate-50">
-            <input type="radio" name="modalCharacter" value="koi" class="accent-indigo-600" />
-            <span class="text-xs font-bold text-slate-800">🐟 コイロボ</span>
-          </label>
-        </div>
-      </div>
-
-      <div class="space-y-2">
-        <p class="text-xs font-extrabold text-slate-700">✈️ 飛行機の利用</p>
-        <div class="grid grid-cols-2 gap-2">
-          <label class="cursor-pointer flex items-center gap-2 p-2.5 rounded-xl border border-slate-200 hover:bg-slate-50">
-            <input type="radio" name="modalFlightOption" value="yes" checked class="accent-sky-600" />
-            <span class="text-xs font-bold text-slate-800">✈️ 飛行機も使う</span>
-          </label>
-          <label class="cursor-pointer flex items-center gap-2 p-2.5 rounded-xl border border-slate-200 hover:bg-slate-50">
-            <input type="radio" name="modalFlightOption" value="no" class="accent-sky-600" />
-            <span class="text-xs font-bold text-slate-800">🚫 使わない（陸路）</span>
-          </label>
-        </div>
-      </div>
-
-      <div class="space-y-2">
-        <p class="text-xs font-extrabold text-slate-700">🎯 優先する条件</p>
-        <div class="grid grid-cols-2 gap-2">
-          <label class="cursor-pointer flex items-center gap-2 p-2.5 rounded-xl border border-slate-200 hover:bg-slate-50">
-            <input type="radio" name="modalPreference" value="shortest" checked class="accent-sky-600" />
-            <span class="text-xs font-bold text-slate-800">⚡ 一番早い</span>
-          </label>
-          <label class="cursor-pointer flex items-center gap-2 p-2.5 rounded-xl border border-slate-200 hover:bg-slate-50">
-            <input type="radio" name="modalPreference" value="cheapest" class="accent-sky-600" />
-            <span class="text-xs font-bold text-slate-800">💴 一番安い</span>
-          </label>
-        </div>
-      </div>
-
-      <div class="flex items-center justify-between bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5">
-        <div>
-          <p class="text-xs font-bold text-slate-800">🔁 続けておしゃべり（ハンズフリー）</p>
-          <p class="text-[11px] text-slate-500">読み上げ後に自動で聞き取りを再開</p>
-        </div>
-        <input id="modalHandsFree" type="checkbox" class="w-4 h-4 accent-indigo-600 rounded" />
-      </div>
-
-      <button id="saveSettingsBtn" type="button"
-        class="w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold text-sm shadow-sm transition">
-        この設定で保存する
-      </button>
-    </div>
+      </section>
+    </main>
   </div>
 
   <script src="./character.js"></script>
