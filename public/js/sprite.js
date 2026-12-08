@@ -59,9 +59,9 @@ function getOrCreateSingleCanvas(containerEl) {
     canvas = document.createElement("canvas");
     canvas.className = "sprite-single-canvas";
     canvas.width = 240;
-    canvas.height = 100;
+    canvas.height = 240;
     canvas.style.width = "100%";
-    canvas.style.height = "100%";
+    canvas.style.height = "50%";
     canvas.style.objectFit = "contain";
     containerEl.appendChild(canvas);
   }
