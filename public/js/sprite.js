@@ -37,7 +37,7 @@
       this.loaded = false;
 
       this.image = new Image();
-      this.image.src = options.src || "./koiAI.jpg";
+      this.image.src = options.src || "./koiAI.png";
       this.image.onload = () => {
         this.loaded = true;
       };
@@ -242,7 +242,7 @@
   }
 
   const controller = new KoiSpriteController({
-    src: window.KOI_SPRITE_SRC || "./koiAI.jpg",
+    src: window.KOI_SPRITE_SRC || "./koiAI.png",
   });
 
   window.KoiSprite = controller;
