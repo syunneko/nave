@@ -39,12 +39,15 @@ function extractStatusCode(err: unknown): number {
 }
 
 app.get("/api/health", (_req: Request, res: Response) => {
-  const trimmedKey = (process.env.GEMINI_API_KEY || "").trim();
+  const rawKey = process.env.GEMINI_API_KEY ?? "";
+  const trimmedKey = rawKey.trim();
   const hasKey = Boolean(trimmedKey);
   return res.json({
     ok: true,
     hasGeminiKey: hasKey,
-    keyPrefix: hasKey ? trimmedKey.slice(0, 3) : null,
+    keyLength: trimmedKey.length,
+    keyPrefix: trimmedKey ? trimmedKey.slice(0, 4) : null,
+    hasWhitespaceOrNewline: /\s/.test(trimmedKey),
   });
 });
 
@@ -250,6 +253,6 @@ app.get("*", (_req: Request, res: Response) => {
   res.sendFile(path.join(process.cwd(), "public", "index.html"));
 });
 
-app.listen(PORT, () => {
-  console.log(`Server listening on http://localhost:${PORT}`);
+app.listen(PORT, "0.0.0.0", () => {
+  console.log(`サーバー起動完了: http://0.0.0.0:${PORT}`);
 });
