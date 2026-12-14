@@ -3,6 +3,12 @@ import fs from "fs";
 import path from "path";
 import { GoogleGenAI } from "@google/genai";
 
+try {
+  process.loadEnvFile?.(".env");
+} catch {
+  // .env が存在しない場合や環境変数直指定時は無視
+}
+
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 
@@ -101,6 +107,12 @@ app.post("/api/chat", async (req: Request, res: Response) => {
       return;
     }
 
+    if (!geminiApiKey) {
+      console.error("[/api/chat] GEMINI_API_KEY is missing");
+      res.status(500).json({ error: "GEMINI_API_KEY is not configured" });
+      return;
+    }
+
     const contextNotes: string[] = [buildCharacterInstruction(charId)];
 
     if (coords && typeof coords.lat === "number" && typeof coords.lon === "number") {
@@ -121,7 +133,7 @@ app.post("/api/chat", async (req: Request, res: Response) => {
 
     const formattedHistory = Array.isArray(history)
       ? history
-          .filter((item: any) => item && typeof item.text === "string")
+          .filter((item: any) => item && typeof item.text === "string" && item.text.trim().length > 0)
           .slice(-10)
           .map((item: any) => ({
             role: item.role === "assistant" || item.role === "model" ? "model" : "user",
@@ -173,6 +185,12 @@ app.post("/api/search", async (req: Request, res: Response) => {
       return;
     }
 
+    if (!geminiApiKey) {
+      console.error("[/api/search] GEMINI_API_KEY is missing");
+      res.status(500).json({ error: "GEMINI_API_KEY is not configured" });
+      return;
+    }
+
     const prompt = [
       buildCharacterInstruction(charId),
       "以下の条件で経路候補をJSON形式で出力してください。",
@@ -216,44 +234,48 @@ app.get("/api/nearby", async (req: Request, res: Response) => {
     }
 
     if (kind === "station") {
-      const hrUrl = `https://express.heartrails.com/api/json?method=getStations&x=${lon}&y=${lat}`;
-      const hrRes = await fetch(hrUrl);
-      if (hrRes.ok) {
-        const hrJson = await hrRes.json();
-        const stations = hrJson?.response?.station || [];
-        if (stations.length > 0) {
-          const stationStops: NearbySpot[] = stations
-            .slice(0, 6)
-            .map((st: any, idx: number): NearbySpot => {
-              const sLat = Number(st.y);
-              const sLon = Number(st.x);
-              const parsedDist = st.distance
-                ? Number(String(st.distance).replace(/[^0-9]/g, "")) || null
-                : null;
-              const distanceMeters =
-                parsedDist ??
-                (!Number.isNaN(sLat) && !Number.isNaN(sLon)
-                  ? calcDistanceMeters(lat, lon, sLat, sLon)
-                  : 0);
+      try {
+        const hrUrl = `https://express.heartrails.com/api/json?method=getStations&x=${lon}&y=${lat}`;
+        const hrRes = await fetch(hrUrl, { signal: AbortSignal.timeout(6000) });
+        if (hrRes.ok) {
+          const hrJson = await hrRes.json();
+          const stations = hrJson?.response?.station || [];
+          if (stations.length > 0) {
+            const stationStops: NearbySpot[] = stations
+              .slice(0, 6)
+              .map((st: any, idx: number): NearbySpot => {
+                const sLat = Number(st.y);
+                const sLon = Number(st.x);
+                const parsedDist = st.distance
+                  ? Number(String(st.distance).replace(/[^0-9]/g, "")) || null
+                  : null;
+                const distanceMeters =
+                  parsedDist ??
+                  (!Number.isNaN(sLat) && !Number.isNaN(sLon)
+                    ? calcDistanceMeters(lat, lon, sLat, sLon)
+                    : 0);
 
-              return {
-                id: `st_${idx}`,
-                name: `${st.name}駅`,
-                category: "station",
-                line: st.line || "",
-                cuisine: "",
-                openingHours: "",
-                address: st.prefecture || "",
-                distanceMeters,
-                lat: !Number.isNaN(sLat) ? sLat : lat,
-                lon: !Number.isNaN(sLon) ? sLon : lon,
-              };
-            })
-            .sort((a: NearbySpot, b: NearbySpot) => a.distanceMeters - b.distanceMeters);
+                return {
+                  id: `st_${idx}`,
+                  name: `${st.name}駅`,
+                  category: "station",
+                  line: st.line || "",
+                  cuisine: "",
+                  openingHours: "",
+                  address: st.prefecture || "",
+                  distanceMeters,
+                  lat: !Number.isNaN(sLat) ? sLat : lat,
+                  lon: !Number.isNaN(sLon) ? sLon : lon,
+                };
+              })
+              .sort((a: NearbySpot, b: NearbySpot) => a.distanceMeters - b.distanceMeters);
 
-          res.json({ stops: stationStops });
-          return;
+            res.json({ stops: stationStops });
+            return;
+          }
         }
+      } catch (hrErr) {
+        console.warn("[/api/nearby] heartrails fallback:", hrErr);
       }
     }
 
@@ -270,19 +292,28 @@ app.get("/api/nearby", async (req: Request, res: Response) => {
             ].join("")
           : `node["railway"~"station|halt"](around:1000,${lat},${lon});node["amenity"~"bus_station"](around:1000,${lat},${lon});`;
 
-    const query = `[out:json][timeout:12];(${filterClause});out center 25;`;
-    const overpassRes = await fetch("https://overpass-api.de/api/interpreter", {
-      method: "POST",
-      headers: { "Content-Type": "text/plain;charset=UTF-8" },
-      body: query,
-    });
+    const query = `[out:json][timeout:10];(${filterClause});out center 25;`;
+    let overpassData: any = null;
 
-    if (!overpassRes.ok) {
+    try {
+      const overpassRes = await fetch("https://overpass-api.de/api/interpreter", {
+        method: "POST",
+        headers: { "Content-Type": "text/plain;charset=UTF-8" },
+        body: query,
+        signal: AbortSignal.timeout(8000),
+      });
+      if (overpassRes.ok) {
+        overpassData = await overpassRes.json();
+      }
+    } catch (overpassErr) {
+      console.warn("[/api/nearby] overpass fallback:", overpassErr);
+    }
+
+    if (!overpassData) {
       res.json({ stops: [] });
       return;
     }
 
-    const overpassData = await overpassRes.json();
     const elements = Array.isArray(overpassData.elements) ? overpassData.elements : [];
 
     const seenNames = new Set<string>();
