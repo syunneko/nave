@@ -1,6 +1,12 @@
+import fs from "fs";
 import path from "path";
 import express, { Request, Response } from "express";
 import { GoogleGenAI } from "@google/genai";
+
+const envPath = path.join(process.cwd(), ".env");
+if (fs.existsSync(envPath) && typeof process.loadEnvFile === "function") {
+  process.loadEnvFile(envPath);
+}
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
