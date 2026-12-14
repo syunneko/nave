@@ -1,59 +1,322 @@
-window.addEventListener("DOMContentLoaded", () => {
-  if ($("tabVoiceBtn")) $("tabVoiceBtn").onclick = () => switchScreen("voice");
-  if ($("tabInputBtn")) $("tabInputBtn").onclick = () => switchScreen("input");
+async function fetchGpsOrigin() {
+  if (typeof ensureOriginCoords === "function") {
+    return await ensureOriginCoords();
+  }
+
+  return new Promise((resolve) => {
+    if (!navigator.geolocation) {
+      resolve(null);
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const coords = {
+          lat: pos.coords.latitude,
+          lon: pos.coords.longitude,
+        };
+        if (typeof originCoords !== "undefined") {
+          originCoords = coords;
+        }
+        resolve(coords);
+      },
+      () => resolve(null),
+      { enableHighAccuracy: true, timeout: 6000, maximumAge: 60000 }
+    );
+  });
+}
+
+function getSpeechSynthesisVoice() {
+  if (!("speechSynthesis" in window)) return null;
+  if (cachedCuteVoice) return cachedCuteVoice;
+
+  const voices = window.speechSynthesis.getVoices() || [];
+  const jpVoices = voices.filter((v) => /ja/i.test(v.lang));
+  if (jpVoices.length === 0) return voices[0] || null;
+
+  const preferred =
+    jpVoices.find((v) => /kyoko|nanami|haruka|sayaka|google 日本語|natural/i.test(v.name)) ||
+    jpVoices[0];
+
+  cachedCuteVoice = preferred;
+  return preferred;
+}
+
+function speakText(text, force = false) {
+  const cleaned = String(text || "")
+    .replace(/[*#`_~]/g, "")
+    .trim();
+  if (!cleaned) return;
+  if (!force && !autoSpeak && !handsFreeEnabled) return;
+  if (!("speechSynthesis" in window)) return;
+
+  try {
+    window.speechSynthesis.cancel();
+    const utter = new SpeechSynthesisUtterance(cleaned);
+    const profile = typeof getCharProfile === "function" ? getCharProfile() : null;
+    const voice = getSpeechSynthesisVoice();
+
+    utter.lang = "ja-JP";
+    if (voice) utter.voice = voice;
+    utter.pitch = profile?.pitch ?? 0.85;
+    utter.rate = profile?.rate ?? 0.95;
+
+    utter.onstart = () => {
+      isSpeaking = true;
+      setCharacterState("speaking", cleaned);
+    };
+
+    utter.onend = () => {
+      isSpeaking = false;
+      setCharacterState("idle");
+      if (handsFreeEnabled && currentMode === "voice") {
+        startVoiceRecognition();
+      }
+    };
+
+    utter.onerror = () => {
+      isSpeaking = false;
+      setCharacterState("idle");
+    };
+
+    lastSpokenPhrase = cleaned;
+    window.speechSynthesis.speak(utter);
+  } catch {
+    isSpeaking = false;
+    setCharacterState("idle");
+  }
+}
+
+function sayShortPhrase(text, force = true) {
+  speakText(text, force);
+}
+
+function switchCharacter(charId, announce = true) {
+  if (!CHARACTER_PROFILES[charId]) return;
+  currentCharId = charId;
+  localStorage.setItem("navirobo_char_id", currentCharId);
+
+  if (typeof updateSettingsSummary === "function") {
+    updateSettingsSummary();
+  }
+
+  const profile = CHARACTER_PROFILES[currentCharId];
+  const msg = profile.switchMsg || profile.greeting;
+  if ($("replyText")) $("replyText").textContent = msg;
+  setCharacterState("happy", msg);
+
+  if (announce) {
+    sayShortPhrase(msg, true);
+  }
+}
+
+function createSpeechRecognition() {
+  const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SpeechRec) return null;
+
+  const rec = new SpeechRec();
+  rec.lang = "ja-JP";
+  rec.interimResults = true;
+  rec.continuous = false;
+
+  rec.onstart = () => {
+    isListening = true;
+    setCharacterState("listening", "お主の声を聞いておるぞ…");
+    if ($("micBtn")) {
+      $("micBtn").classList.add("ring-4", "ring-indigo-300");
+    }
+  };
+
+  rec.onresult = (event) => {
+    let interim = "";
+    let finalText = "";
+
+    for (let i = event.resultIndex; i < event.results.length; i++) {
+      const transcript = event.results[i][0]?.transcript || "";
+      if (event.results[i].isFinal) {
+        finalText += transcript;
+      } else {
+        interim += transcript;
+      }
+    }
+
+    const display = (finalText || interim).trim();
+    if (display && $("charBubble")) {
+      $("charBubble").textContent = display;
+    }
+
+    if (finalText.trim()) {
+      const submitted = finalText.trim();
+      if ($("chatInput")) $("chatInput").value = submitted;
+      if (typeof handleUserUtterance === "function") {
+        handleUserUtterance(submitted);
+      }
+    }
+  };
+
+  rec.onerror = () => {
+    isListening = false;
+    if ($("micBtn")) {
+      $("micBtn").classList.remove("ring-4", "ring-indigo-300");
+    }
+    setCharacterState("idle");
+  };
+
+  rec.onend = () => {
+    isListening = false;
+    if ($("micBtn")) {
+      $("micBtn").classList.remove("ring-4", "ring-indigo-300");
+    }
+    if (!isSpeaking) {
+      setCharacterState("idle");
+    }
+  };
+
+  return rec;
+}
+
+function startVoiceRecognition() {
+  if (!recognition) {
+    recognition = createSpeechRecognition();
+  }
+  if (!recognition) {
+    const msg = "このブラウザは音声認識に対応しておらんようじゃ。文字入力を使うがよい。";
+    setCharacterState("error", msg);
+    return;
+  }
+  if (isListening || isSpeaking) return;
+
+  try {
+    recognition.start();
+  } catch {
+    // すでに開始済みなどの場合は無視
+  }
+}
+
+function stopVoiceRecognition() {
+  if (recognition && isListening) {
+    try {
+      recognition.stop();
+    } catch {
+      // 無視
+    }
+  }
+  isListening = false;
+}
+
+async function handleChatSend() {
+  const input = $("chatInput");
+  const text = String(input?.value || "").trim();
+  if (!text) return;
+
+  if (input) input.value = "";
+  if (typeof handleUserUtterance === "function") {
+    await handleUserUtterance(text);
+  }
+}
+
+function bindEvents() {
+  if ($("tabVoiceBtn")) {
+    $("tabVoiceBtn").addEventListener("click", () => switchScreen("voice"));
+  }
+  if ($("tabInputBtn")) {
+    $("tabInputBtn").addEventListener("click", () => switchScreen("input"));
+  }
+
+  if ($("micBtn")) {
+    $("micBtn").addEventListener("click", () => {
+      if (isListening) {
+        stopVoiceRecognition();
+      } else {
+        startVoiceRecognition();
+      }
+    });
+  }
+
+  if ($("sendBtn")) {
+    $("sendBtn").addEventListener("click", handleChatSend);
+  }
+
+  if ($("chatInput")) {
+    $("chatInput").addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.isComposing) {
+        e.preventDefault();
+        handleChatSend();
+      }
+    });
+  }
+
+  if ($("searchRouteBtn")) {
+    $("searchRouteBtn").addEventListener("click", () => {
+      if (typeof searchRoute === "function") {
+        searchRoute({
+          origin: $("originInput")?.value || "",
+          destination: $("destInput")?.value || "",
+        });
+      }
+    });
+  }
+
+  if ($("gpsBtn")) {
+    $("gpsBtn").addEventListener("click", async () => {
+      const coords = await fetchGpsOrigin();
+      if (coords) {
+        if ($("originInput")) {
+          $("originInput").value = `現在地 (${coords.lat.toFixed(4)}, ${coords.lon.toFixed(4)})`;
+        }
+        const msg = toElderSpeechStyle("現在地を取得したぞ。近くの駅やお店も案内できるのじゃ。");
+        setCharacterState("happy", msg);
+      } else {
+        const msg = toElderSpeechStyle("位置情報を取得できなかったぞ。ブラウザの設定を確認するがよい。");
+        setCharacterState("error", msg);
+      }
+    });
+  }
+
+  if ($("openSettingsBtn")) {
+    $("openSettingsBtn").addEventListener("click", openSettingsModal);
+  }
+  if ($("closeSettingsBtn")) {
+    $("closeSettingsBtn").addEventListener("click", closeSettingsModal);
+  }
+  if ($("saveSettingsBtn")) {
+    $("saveSettingsBtn").addEventListener("click", saveSettingsModal);
+  }
 
   if ($("handsFreeToggle")) {
-    $("handsFreeToggle").onchange = (e) => syncHandsFree(e.target.checked);
-  }
-  if ($("modalHandsFree")) {
-    $("modalHandsFree").onchange = (e) => syncHandsFree(e.target.checked);
-  }
-
-  if ($("openSettingsBtn")) $("openSettingsBtn").onclick = openSettingsModal;
-  if ($("openSettingsInlineBtn")) $("openSettingsInlineBtn").onclick = openSettingsModal;
-  if ($("closeSettingsBtn")) $("closeSettingsBtn").onclick = closeSettingsModal;
-  if ($("saveSettingsBtn")) $("saveSettingsBtn").onclick = saveSettingsModal;
-
-  if ($("speakBtn")) {
-    $("speakBtn").onclick = () => (isSpeaking ? stopSpeech() : speakGuide());
-  }
-  if ($("stopSpeakBtn")) {
-    $("stopSpeakBtn").onclick = stopSpeech;
+    $("handsFreeToggle").addEventListener("change", (e) => {
+      syncHandsFree(e.target.checked);
+    });
   }
 
-  if ($("gpsBtn")) $("gpsBtn").onclick = fetchGpsOrigin;
-  if ($("origin")) {
-    $("origin").oninput = () => {
-      originCoords = null;
-      cachedNearbyStops = null;
-      if ($("gpsStatus")) $("gpsStatus").classList.add("hidden");
+  if ($("autoSpeakToggle")) {
+    $("autoSpeakToggle").addEventListener("change", (e) => {
+      autoSpeak = Boolean(e.target.checked);
+    });
+  }
+
+  if ("speechSynthesis" in window) {
+    window.speechSynthesis.onvoiceschanged = () => {
+      cachedCuteVoice = null;
+      getSpeechSynthesisVoice();
     };
   }
-  if ($("swapBtn")) {
-    $("swapBtn").onclick = () => {
-      if ($("origin") && $("destination")) {
-        [$("origin").value, $("destination").value] = [
-          $("destination").value,
-          $("origin").value,
-        ];
-      }
-      originCoords = null;
-      cachedNearbyStops = null;
-      if ($("gpsStatus")) $("gpsStatus").classList.add("hidden");
-    };
+}
+
+document.addEventListener("DOMContentLoaded", async () => {
+  bindEvents();
+  switchScreen(currentMode);
+
+  if (typeof updateSettingsSummary === "function") {
+    updateSettingsSummary();
   }
 
-  if ($("voiceSearchBtn")) $("voiceSearchBtn").onclick = startVoice;
-  if ($("searchForm")) $("searchForm").onsubmit = submitRouteSearch;
+  const profile = typeof getCharProfile === "function" ? getCharProfile() : null;
+  const greeting = profile?.greeting || "うむ、お主か。どこへ向かうのじゃ？";
+  if ($("replyText")) $("replyText").textContent = greeting;
+  setCharacterState("idle", greeting);
 
-  if ($("charKoiBtn")) {
-    $("charKoiBtn").onclick = () => window.switchCharacter("koi", true);
+  const coords = await fetchGpsOrigin();
+  if (coords && typeof fetchNearbyStops === "function") {
+    fetchNearbyStops("station");
   }
-  if ($("charRoboBtn")) {
-    $("charRoboBtn").onclick = () => window.switchCharacter("robo", true);
-  }
-
-  resolveCharSpriteImage(currentCharId);
-  updateSettingsSummary();
-  setCharacterState("idle", getCharProfile().greeting);
 });
