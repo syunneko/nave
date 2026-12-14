@@ -1,4 +1,5 @@
 import express, { Request, Response } from "express";
+import fs from "fs";
 import path from "path";
 import { GoogleGenAI } from "@google/genai";
 
@@ -7,9 +8,21 @@ const PORT = Number(process.env.PORT) || 3000;
 
 app.use(express.json());
 
-const publicDir = path.resolve(process.cwd(), "public");
-app.use(express.static(publicDir));
-app.use(express.static(process.cwd()));
+const rootDir = process.cwd();
+const publicDir = path.resolve(rootDir, "public");
+
+if (fs.existsSync(publicDir)) {
+  app.use(express.static(publicDir));
+}
+app.use(express.static(rootDir));
+
+function resolveIndexHtml(): string {
+  const publicIndex = path.join(publicDir, "index.html");
+  if (fs.existsSync(publicIndex)) {
+    return publicIndex;
+  }
+  return path.join(rootDir, "index.html");
+}
 
 const geminiApiKey = process.env.GEMINI_API_KEY?.trim();
 if (!geminiApiKey) {
@@ -314,7 +327,7 @@ app.get("/api/nearby", async (req: Request, res: Response) => {
 });
 
 app.get("*", (_req: Request, res: Response) => {
-  res.sendFile(path.join(publicDir, "index.html"));
+  res.sendFile(resolveIndexHtml());
 });
 
 app.listen(PORT, "0.0.0.0", () => {
