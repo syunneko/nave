@@ -35,11 +35,21 @@ function resolveIndexHtml(): string {
   return path.join(rootDir, "index.html");
 }
 
-const geminiApiKey = process.env.GEMINI_API_KEY?.trim();
-if (!geminiApiKey) {
+function getNormalizedApiKey(): string | undefined {
+  const raw = process.env.GEMINI_API_KEY?.trim();
+  if (!raw) return undefined;
+  return raw.replace(/^["']|["']$/g, "").trim() || undefined;
+}
+
+function createGenAIClient(): GoogleGenAI | null {
+  const apiKey = getNormalizedApiKey();
+  if (!apiKey) return null;
+  return new GoogleGenAI({ apiKey });
+}
+
+if (!getNormalizedApiKey()) {
   console.warn("警告: 環境変数 GEMINI_API_KEY が設定されていません。");
 }
-const ai = new GoogleGenAI(geminiApiKey ? { apiKey: geminiApiKey } : {});
 
 interface NearbySpot {
   id: string;
@@ -107,9 +117,14 @@ app.post("/api/chat", async (req: Request, res: Response) => {
       return;
     }
 
-    if (!geminiApiKey) {
+    const ai = createGenAIClient();
+    if (!ai) {
       console.error("[/api/chat] GEMINI_API_KEY is missing");
-      res.status(500).json({ error: "GEMINI_API_KEY is not configured" });
+      res.status(500).json({
+        error: "Failed to generate chat response",
+        message: "GEMINI_API_KEY is missing",
+        status: null,
+      });
       return;
     }
 
@@ -164,9 +179,13 @@ app.post("/api/chat", async (req: Request, res: Response) => {
         : "ごめんね、うまく聞き取れなかったよ！もう一度話しかけてね。");
 
     res.json({ reply });
-  } catch (err) {
+  } catch (err: any) {
     console.error("[/api/chat] error:", err);
-    res.status(500).json({ error: "Failed to generate chat response" });
+    res.status(500).json({
+      error: "Failed to generate chat response",
+      message: err?.message || String(err),
+      status: err?.status ?? err?.code ?? null,
+    });
   }
 });
 
@@ -185,9 +204,14 @@ app.post("/api/search", async (req: Request, res: Response) => {
       return;
     }
 
-    if (!geminiApiKey) {
+    const ai = createGenAIClient();
+    if (!ai) {
       console.error("[/api/search] GEMINI_API_KEY is missing");
-      res.status(500).json({ error: "GEMINI_API_KEY is not configured" });
+      res.status(500).json({
+        error: "Failed to search route",
+        message: "GEMINI_API_KEY is missing",
+        status: null,
+      });
       return;
     }
 
@@ -216,9 +240,13 @@ app.post("/api/search", async (req: Request, res: Response) => {
       summary: parsed.summary || `${destination}への経路候補をまとめたぞ。`,
       candidates: Array.isArray(parsed.candidates) ? parsed.candidates : [],
     });
-  } catch (err) {
+  } catch (err: any) {
     console.error("[/api/search] error:", err);
-    res.status(500).json({ error: "Failed to search route" });
+    res.status(500).json({
+      error: "Failed to search route",
+      message: err?.message || String(err),
+      status: err?.status ?? err?.code ?? null,
+    });
   }
 });
 
@@ -356,9 +384,12 @@ app.get("/api/nearby", async (req: Request, res: Response) => {
       .slice(0, 8);
 
     res.json({ stops });
-  } catch (err) {
+  } catch (err: any) {
     console.error("[/api/nearby] error:", err);
-    res.status(500).json({ error: "Failed to fetch nearby spots" });
+    res.status(500).json({
+      error: "Failed to fetch nearby spots",
+      message: err?.message || String(err),
+    });
   }
 });
 
