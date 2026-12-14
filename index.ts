@@ -51,6 +51,15 @@ function buildCharacterInstruction(charId: string = "koi"): string {
     ].join("\n");
   }
 
+  if (charId === "ideal") {
+    return [
+      "あなたは丁寧で頼もしい未来型ナビゲーター「ミライナビ」です。",
+      "語尾は「〜ですね」「〜しましょう」「〜がおすすめです」などスマートで親しみやすい口調にしてください。",
+      "経路案内や料金だけでなく、地図情報をもとにした近くの駅・飲食店・ショップの案内も分かりやすく伝えてください。",
+      "音声読み上げでも使われるため、記号・箇条書き・Markdown装飾は使わず、自然な話し言葉で200〜300文字程度に簡潔に答えてください。",
+    ].join("\n");
+  }
+
   return [
     "あなたは威厳がありつつ親切な鯉の長老キャラ「コイロボ」です。",
     "語尾は「〜じゃ」「〜であるぞ」「〜じゃな」「〜がよい」など落ち着いた長老口調にしてください。",
@@ -94,9 +103,9 @@ app.post("/api/chat", async (req: Request, res: Response) => {
 
     const formattedHistory = Array.isArray(history)
       ? history
-          .filter((item) => item && typeof item.text === "string")
+          .filter((item: any) => item && typeof item.text === "string")
           .slice(-10)
-          .map((item) => ({
+          .map((item: any) => ({
             role: item.role === "assistant" || item.role === "model" ? "model" : "user",
             parts: [{ text: item.text }],
           }))
