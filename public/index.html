@@ -11,7 +11,7 @@
     <header class="app-header">
       <div class="brand-group">
         <span class="brand-title">ナビゲート＆周辺案内</span>
-        <span id="settingsSummary" class="settings-pill">コイロボ / 音声案内</span>
+        <span id="settingsSummary" class="settings-pill">コイロボ / 自動読み上げ</span>
       </div>
 
       <div class="header-actions">
@@ -22,7 +22,7 @@
     </header>
 
     <main class="app-main">
-      <!-- キャラクター＆発話エリア（常時表示） -->
+      <!-- キャラクター＆発話エリア -->
       <section class="character-panel" aria-label="ナビゲートキャラクター">
         <div class="stage-wrap">
           <canvas id="charCanvas" width="240" height="240" class="char-canvas"></canvas>
@@ -31,7 +31,7 @@
 
         <div class="bubble-wrap">
           <div id="charBubble" class="user-bubble">ここに認識した言葉が表示されます</div>
-          <div id="replyText" class="reply-box">うむ、お主か。どこへ向かうのじゃ？</div>
+          <div id="replyText" class="reply-box">うむ、お主か。近くの駅やお店、あるいは行きたい場所を申すがよい。</div>
         </div>
       </section>
 
@@ -68,7 +68,7 @@
                 class="text-input"
                 placeholder="現在地または出発駅"
               />
-              <button id="gpsBtn" type="button" class="secondary-btn">GPS</button>
+              <button id="routeGpsBtn" type="button" class="secondary-btn">GPS</button>
             </div>
           </div>
 
@@ -78,7 +78,7 @@
               id="destInput"
               type="text"
               class="text-input"
-              placeholder="例：博多駅、門司港駅"
+              placeholder="例：博多駅、天神駅"
             />
           </div>
 

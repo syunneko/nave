@@ -177,7 +177,7 @@ function renderRouteCandidates(list) {
 
   if (!Array.isArray(list) || list.length === 0) {
     container.innerHTML =
-      '<div class="text-xs text-slate-500 p-3">経路候補が見つかりませんでした。</div>';
+      '<div style="font-size:0.85rem;color:#64748b;padding:12px;">経路候補が見つかりませんでした。</div>';
     return;
   }
 
@@ -191,22 +191,22 @@ function renderRouteCandidates(list) {
       .join(" ");
 
     const stepsHtml = Array.isArray(route.steps)
-      ? `<ol class="mt-2 space-y-1 text-xs text-slate-600 list-decimal list-inside">${route.steps
+      ? `<ol style="margin:8px 0 0;padding-left:18px;font-size:0.82rem;color:#475569;">${route.steps
           .map((s) => `<li>${s}</li>`)
           .join("")}</ol>`
       : "";
 
     const card = document.createElement("div");
-    card.className =
-      "p-3.5 rounded-2xl border border-slate-200 bg-white shadow-xs space-y-1.5";
+    card.style.cssText =
+      "padding:14px;border-radius:14px;border:1px solid #cbd5e1;background:#ffffff;display:flex;flex-direction:column;gap:6px;";
     card.innerHTML = `
-      <div class="flex items-center justify-between gap-2">
-        <div class="font-extrabold text-sm text-slate-900">${route.title || `候補 ${index + 1}`}</div>
-        <div class="text-xs font-bold text-indigo-700">${
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+        <strong style="font-size:0.95rem;color:#0f172a;">${route.title || `候補 ${index + 1}`}</strong>
+        <span style="font-size:0.82rem;font-weight:700;color:#4f46e5;">${
           route.durationMinutes ? `${route.durationMinutes}分` : ""
-        }${route.fareYen ? ` ／ ¥${Number(route.fareYen).toLocaleString()}` : ""}</div>
+        }${route.fareYen ? ` ／ ¥${Number(route.fareYen).toLocaleString()}` : ""}</span>
       </div>
-      <div class="flex flex-wrap gap-1">${badges}</div>
+      <div style="font-size:0.8rem;color:#334155;">${badges}</div>
       ${stepsHtml}
     `;
     container.appendChild(card);
@@ -264,6 +264,10 @@ async function searchRoute({ origin = "", destination = "" } = {}) {
 async function handleUserUtterance(text) {
   const cleaned = String(text || "").trim();
   if (!cleaned) return;
+
+  if ($("charBubble")) {
+    $("charBubble").textContent = cleaned;
+  }
 
   if (isSpotRecommendationQuery(cleaned)) {
     const waitMsg = toElderSpeechStyle("うむ、地図から近くの駅やお店を探しておるぞ…");

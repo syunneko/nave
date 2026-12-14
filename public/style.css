@@ -244,6 +244,11 @@ body {
   background: #0284c7;
 }
 
+.mic-btn.is-listening {
+  background: #10b981;
+  box-shadow: 0 0 0 4px rgba(16, 185, 129, 0.25);
+}
+
 .chat-form {
   display: flex;
   gap: 10px;
