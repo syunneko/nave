@@ -21,6 +21,7 @@ interface NearbySpot {
   id: string;
   name: string;
   category: string;
+  line?: string;
   cuisine: string;
   openingHours: string;
   address: string;
@@ -45,16 +46,16 @@ function buildCharacterInstruction(charId: string = "koi"): string {
     return [
       "あなたは明るくて親切な経路・周辺地図案内ロボット「ナビロボ」です。",
       "語尾は「〜だよ」「〜だね」「〜しよう！」など親しみやすく軽快にしてください。",
-      "経路検索、料金案内、地図情報をもとにした近くの食堂・おいしいお店・人気の服屋や買い物スポットの音声案内に対応してください。",
-      "音声読み上げでも使われるため、記号・箇条書き・Markdown装飾は使わず、自然な話し言葉で150〜250文字程度に簡潔に答えてください。",
+      "経路検索、料金案内、地図情報をもとにした近くの駅・食堂・おいしいお店・人気の服屋や買い物スポットの音声案内に対応してください。",
+      "音声読み上げでも使われるため、記号・箇条書き・Markdown装飾は使わず、自然な話し言葉で200〜300文字程度に簡潔に答えてください。",
     ].join("\n");
   }
 
   return [
     "あなたは威厳がありつつ親切な鯉の長老キャラ「コイロボ」です。",
     "語尾は「〜じゃ」「〜であるぞ」「〜じゃな」「〜がよい」など落ち着いた長老口調にしてください。",
-    "経路案内や料金だけでなく、地図情報をもとにした近くの食堂・食事処・人気の服屋や買い物スポットの相談にも親身に答えてください。",
-    "音声読み上げでも使われるため、記号・箇条書き・Markdown装飾は使わず、自然な話し言葉で150〜250文字程度に簡潔に答えてください。",
+    "経路案内や料金だけでなく、地図情報をもとにした近くの駅・食堂・食事処・人気の服屋や買い物スポットの相談にも親身に答えてください。",
+    "音声読み上げでも使われるため、記号・箇条書き・Markdown装飾は使わず、自然な話し言葉で200〜300文字程度に簡潔に答えてください。",
   ].join("\n");
 }
 
@@ -84,9 +85,9 @@ app.post("/api/chat", async (req: Request, res: Response) => {
     if (intent === "spot_recommendation") {
       contextNotes.push(
         [
-          "ユーザーは音声で地図上の近くのお店（食堂・飲食店・服屋・アパレルなど）を探しています。",
-          "プロンプト内の『地図検索結果』に実在店舗が含まれている場合は、その中から距離が近い・魅力的な店舗を2〜3軒優先して紹介し、距離（約〇〇メートル）やジャンル・営業時間などの特徴も自然に織り込んでください。",
-          "最後に「気になる店があればそこまでの行き方も案内しようか？」と一言添えてください。",
+          "ユーザーは音声で現在地周辺の駅や各お店（食堂・飲食店・服屋・ショップなど）を探しています。",
+          "プロンプト内の『地図検索結果』に複数カテゴリ（最寄り駅・飲食店・ショップなど）が含まれる場合は、それぞれのカテゴリから距離が近い代表的なものを1〜2件ずつバランスよく紹介し、距離（約〇〇メートル）や路線・ジャンル・営業時間なども自然に織り込んでください。",
+          "最後に「気になる場所があればそこまでの行き方も案内しようか？」と一言添えてください。",
         ].join("\n")
       );
     }
@@ -194,19 +195,36 @@ app.get("/api/nearby", async (req: Request, res: Response) => {
         const hrJson = await hrRes.json();
         const stations = hrJson?.response?.station || [];
         if (stations.length > 0) {
-          res.json({
-            stops: stations.slice(0, 6).map((st: any, idx: number) => ({
-              id: `st_${idx}`,
-              name: `${st.name}駅`,
-              line: st.line || "",
-              distanceMeters: st.distance
+          const stationStops: NearbySpot[] = stations
+            .slice(0, 6)
+            .map((st: any, idx: number): NearbySpot => {
+              const sLat = Number(st.y);
+              const sLon = Number(st.x);
+              const parsedDist = st.distance
                 ? Number(String(st.distance).replace(/[^0-9]/g, "")) || null
-                : null,
-              lat: Number(st.y),
-              lon: Number(st.x),
-              category: "station",
-            })),
-          });
+                : null;
+              const distanceMeters =
+                parsedDist ??
+                (!Number.isNaN(sLat) && !Number.isNaN(sLon)
+                  ? calcDistanceMeters(lat, lon, sLat, sLon)
+                  : 0);
+
+              return {
+                id: `st_${idx}`,
+                name: `${st.name}駅`,
+                category: "station",
+                line: st.line || "",
+                cuisine: "",
+                openingHours: "",
+                address: st.prefecture || "",
+                distanceMeters,
+                lat: !Number.isNaN(sLat) ? sLat : lat,
+                lon: !Number.isNaN(sLon) ? sLon : lon,
+              };
+            })
+            .sort((a: NearbySpot, b: NearbySpot) => a.distanceMeters - b.distanceMeters);
+
+          res.json({ stops: stationStops });
           return;
         }
       }
