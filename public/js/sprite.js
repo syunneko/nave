@@ -2,7 +2,6 @@
   const COLS = 8;
   const ROWS = 7;
 
-  // 8x7 (全56コマ) スプライトシートの用途別フレーム配列 (row * 8 + col)
   const FRAME_GROUPS = {
     frontIdle: [0, 1, 2, 3, 4, 5, 6, 7],
     subtleShift: [8, 9, 10, 11, 12, 13, 14, 15],
@@ -13,21 +12,56 @@
     loopSwim: [48, 49, 50, 51, 52, 53, 54, 55],
   };
 
+  function findTargetElements() {
+    const canvasIds = [
+      "koiCanvas",
+      "characterCanvas",
+      "koi-canvas",
+      "character-canvas",
+      "charCanvas",
+      "spriteCanvas",
+    ];
+    const imgIds = [
+      "koiSprite",
+      "characterImg",
+      "koi-sprite",
+      "character-img",
+      "charImg",
+      "koiImg",
+    ];
+
+    let canvas = null;
+    for (const id of canvasIds) {
+      const el = document.getElementById(id);
+      if (el && el.tagName === "CANVAS") {
+        canvas = el;
+        break;
+      }
+    }
+    if (!canvas) {
+      canvas = document.querySelector("canvas");
+    }
+
+    let imgEl = null;
+    for (const id of imgIds) {
+      const el = document.getElementById(id);
+      if (el && el.tagName === "IMG") {
+        imgEl = el;
+        break;
+      }
+    }
+
+    return { canvas, imgEl };
+  }
+
   class KoiSpriteController {
     constructor(options = {}) {
-      this.canvas =
-        options.canvas ||
-        document.getElementById("koiCanvas") ||
-        document.getElementById("characterCanvas") ||
-        null;
-      this.imgEl =
-        options.imgEl ||
-        document.getElementById("koiSprite") ||
-        document.getElementById("characterImg") ||
-        null;
+      this.canvas = options.canvas || null;
+      this.imgEl = options.imgEl || null;
+      this.ctx = this.canvas ? this.canvas.getContext("2d") : null;
 
-      this.state = "idle"; // "idle" | "listening" | "thinking" | "speaking" | "swimming"
-      this.gesture = null; // "nod" | "excited" | "swim" | null
+      this.state = "idle";
+      this.gesture = null;
       this.gestureUntil = 0;
 
       this.frameIndex = 0;
@@ -37,17 +71,27 @@
       this.loaded = false;
 
       this.image = new Image();
-      this.image.src = options.src || "./koiAI.png";
+      this.image.src = options.src || "/koiAI.png";
       this.image.onload = () => {
         this.loaded = true;
+        console.log("[KoiSprite] loaded:", this.image.src, this.image.naturalWidth, this.image.naturalHeight);
       };
-
-      if (this.canvas && !this.ctx) {
-        this.ctx = this.canvas.getContext("2d");
-      }
+      this.image.onerror = (e) => {
+        console.error("[KoiSprite] failed to load image:", this.image.src, e);
+      };
 
       this._loop = this._loop.bind(this);
       requestAnimationFrame(this._loop);
+    }
+
+    bindElements(canvas, imgEl) {
+      if (canvas) {
+        this.canvas = canvas;
+        this.ctx = canvas.getContext("2d");
+      }
+      if (imgEl) {
+        this.imgEl = imgEl;
+      }
     }
 
     setState(nextState) {
@@ -118,7 +162,6 @@
         return activePool[Math.floor(now / this.frameInterval) % activePool.length];
       }
 
-      // idle: 正面〜わずかな角度変化をゆったり切り替え
       const cycle = elapsedSec % 6.0;
       if (cycle > 3.6 && cycle < 5.0) {
         const pool = FRAME_GROUPS.subtleShift;
@@ -177,7 +220,7 @@
       return { offsetX, offsetY, tiltDeg, scaleX, scaleY };
     }
 
-    _renderCanvas(now, frameIdx, motion) {
+    _renderCanvas(frameIdx, motion) {
       if (!this.canvas || !this.ctx || !this.loaded) return;
 
       const fw = this.image.naturalWidth / COLS;
@@ -187,6 +230,7 @@
 
       const cw = this.canvas.width;
       const ch = this.canvas.height;
+      if (cw <= 0 || ch <= 0) return;
 
       this.ctx.clearRect(0, 0, cw, ch);
       this.ctx.save();
@@ -198,7 +242,7 @@
       this.ctx.rotate((motion.tiltDeg * Math.PI) / 180);
       this.ctx.scale(motion.scaleX, motion.scaleY);
 
-      const drawRatio = Math.min((cw * 0.86) / fw, (ch * 0.86) / fh);
+      const drawRatio = Math.min((cw * 0.88) / fw, (ch * 0.88) / fh);
       const dw = fw * drawRatio;
       const dh = fh * drawRatio;
 
@@ -228,21 +272,36 @@
     }
 
     _loop(now) {
+      if (!this.canvas && !this.imgEl) {
+        const found = findTargetElements();
+        if (found.canvas || found.imgEl) {
+          this.bindElements(found.canvas, found.imgEl);
+        }
+      }
+
       if (now - this.lastFrameTime >= this.frameInterval) {
         this.lastFrameTime = now;
         this.frameIndex = this._pickFrame(now);
       }
 
       const motion = this._computeMotionTransform(now);
-      this._renderCanvas(now, this.frameIndex, motion);
+      this._renderCanvas(this.frameIndex, motion);
       this._renderDomFallback(this.frameIndex, motion);
 
       requestAnimationFrame(this._loop);
     }
   }
 
+  const initial = findTargetElements();
   const controller = new KoiSpriteController({
-    src: window.KOI_SPRITE_SRC || "./koiAI.png",
+    src: window.KOI_SPRITE_SRC || "/koiAI.png",
+    canvas: initial.canvas,
+    imgEl: initial.imgEl,
+  });
+
+  window.addEventListener("DOMContentLoaded", () => {
+    const found = findTargetElements();
+    controller.bindElements(found.canvas, found.imgEl);
   });
 
   window.KoiSprite = controller;
