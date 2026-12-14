@@ -10,7 +10,12 @@ app.use(express.json());
 
 const rootDir = process.cwd();
 const publicDir = path.resolve(rootDir, "public");
+const publicJsDir = path.join(publicDir, "js");
 
+if (fs.existsSync(publicJsDir)) {
+  app.use("/js", express.static(publicJsDir));
+  app.use("/public/js", express.static(publicJsDir));
+}
 if (fs.existsSync(publicDir)) {
   app.use(express.static(publicDir));
 }
