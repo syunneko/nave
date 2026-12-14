@@ -2,9 +2,10 @@
   const COLS = 8;
   const ROWS = 7;
 
-  // 各セルの四辺を削る割合（上下の隣コマのヒレ混入を防ぐ）
-  const CELL_INSET_X = 0.04;
-  const CELL_INSET_Y = 0.06;
+  // 各セルの切り抜き調整（上下の隣コマ混入・切れ対策）
+  const CELL_INSET_X = 0.06;
+  const CELL_INSET_Y = 0.12;
+  const CELL_OFFSET_Y = 0.0; // 縦位置の微調整（例: -0.02 で少し上、0.02 で少し下）
 
   // 8x7 (全56コマ) スプライトシートの用途別フレーム配列 (row * 8 + col)
   const FRAME_GROUPS = {
@@ -109,7 +110,11 @@
       const rect = this.canvas.getBoundingClientRect();
       const targetW = Math.round(rect.width) || this.canvas.width;
       const targetH = Math.round(rect.height) || this.canvas.height;
-      if (targetW > 0 && targetH > 0 && (this.canvas.width !== targetW || this.canvas.height !== targetH)) {
+      if (
+        targetW > 0 &&
+        targetH > 0 &&
+        (this.canvas.width !== targetW || this.canvas.height !== targetH)
+      ) {
         this.canvas.width = targetW;
         this.canvas.height = targetH;
       }
@@ -194,45 +199,45 @@
 
     _computeMotionTransform(now) {
       const t = (now - this.startTime) / 1000;
-      let offsetY = Math.sin(t * 2.2) * 3.5;
+      let offsetY = Math.sin(t * 2.2) * 3;
       let offsetX = 0;
       let tiltDeg = Math.sin(t * 1.4) * 1.2;
       let scaleX = 1;
       let scaleY = 1;
 
       if (this.state === "listening") {
-        offsetY = Math.sin(t * 4.0) * 2.5 - 2;
+        offsetY = Math.sin(t * 4.0) * 2 - 1.5;
         tiltDeg = Math.sin(t * 2.8) * 2.5;
         scaleY = 1 + Math.sin(t * 4.0) * 0.015;
       } else if (this.state === "thinking") {
-        offsetX = Math.sin(t * 1.7) * 3.5;
-        offsetY = Math.cos(t * 2.0) * 2.5;
+        offsetX = Math.sin(t * 1.7) * 3;
+        offsetY = Math.cos(t * 2.0) * 2;
         tiltDeg = -3.5 + Math.sin(t * 2.0) * 2.0;
       } else if (this.state === "speaking") {
         const bounce = Math.abs(Math.sin(t * 8.2));
-        offsetY = -bounce * 5.5 + Math.sin(t * 3.4) * 1.5;
+        offsetY = -bounce * 4.5 + Math.sin(t * 3.4) * 1.5;
         tiltDeg = Math.sin(t * 5.8) * 3.0;
         scaleX = 1 + Math.sin(t * 8.2) * 0.02;
         scaleY = 1 - Math.sin(t * 8.2) * 0.015;
       } else if (this.state === "swimming") {
-        offsetX = Math.sin(t * 2.3) * 8;
-        offsetY = Math.cos(t * 3.1) * 5;
-        tiltDeg = Math.sin(t * 2.3) * 7;
+        offsetX = Math.sin(t * 2.3) * 7;
+        offsetY = Math.cos(t * 3.1) * 4;
+        tiltDeg = Math.sin(t * 2.3) * 6;
       }
 
       if (this.gesture && now < this.gestureUntil) {
         const progress = 1 - (this.gestureUntil - now) / 700;
         if (this.gesture === "nod") {
-          offsetY += Math.sin(progress * Math.PI * 2) * 4;
-          tiltDeg += Math.sin(progress * Math.PI * 2) * 4;
+          offsetY += Math.sin(progress * Math.PI * 2) * 3.5;
+          tiltDeg += Math.sin(progress * Math.PI * 2) * 3.5;
         } else if (this.gesture === "excited") {
-          offsetY -= Math.sin(progress * Math.PI) * 7;
-          scaleX += Math.sin(progress * Math.PI) * 0.04;
-          scaleY += Math.sin(progress * Math.PI) * 0.04;
+          offsetY -= Math.sin(progress * Math.PI) * 5;
+          scaleX += Math.sin(progress * Math.PI) * 0.035;
+          scaleY += Math.sin(progress * Math.PI) * 0.035;
         } else if (this.gesture === "swim") {
-          offsetX += Math.sin(progress * Math.PI * 2) * 9;
-          offsetY += Math.cos(progress * Math.PI * 2) * 5;
-          tiltDeg += Math.sin(progress * Math.PI * 2) * 8;
+          offsetX += Math.sin(progress * Math.PI * 2) * 8;
+          offsetY += Math.cos(progress * Math.PI * 2) * 4;
+          tiltDeg += Math.sin(progress * Math.PI * 2) * 7;
         }
       } else if (this.gesture && now >= this.gestureUntil) {
         this.gesture = null;
@@ -253,8 +258,10 @@
 
       const padX = cellW * CELL_INSET_X;
       const padY = cellH * CELL_INSET_Y;
+      const offsetShiftY = cellH * CELL_OFFSET_Y;
+
       const sx = col * cellW + padX;
-      const sy = row * cellH + padY;
+      const sy = Math.max(0, row * cellH + padY + offsetShiftY);
       const sw = Math.max(1, cellW - padX * 2);
       const sh = Math.max(1, cellH - padY * 2);
 
@@ -272,7 +279,7 @@
       this.ctx.rotate((motion.tiltDeg * Math.PI) / 180);
       this.ctx.scale(motion.scaleX, motion.scaleY);
 
-      const drawRatio = Math.min((cw * 0.78) / sw, (ch * 0.78) / sh);
+      const drawRatio = Math.min((cw * 0.72) / sw, (ch * 0.72) / sh);
       const dw = sw * drawRatio;
       const dh = sh * drawRatio;
 
