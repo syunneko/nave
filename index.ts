@@ -22,30 +22,37 @@ function getGeminiClient(): GoogleGenAI {
   return new GoogleGenAI({ apiKey });
 }
 
-function extractStatusCode(err: any): number {
-  if (typeof err?.status === "number" && err.status >= 400 && err.status < 600) {
-    return err.status;
+function extractStatusCode(err: unknown): number {
+  const e = err as { status?: unknown; statusCode?: unknown };
+  if (typeof e?.status === "number" && e.status >= 400 && e.status < 600) {
+    return e.status;
   }
-  if (typeof err?.statusCode === "number" && err.statusCode >= 400 && err.statusCode < 600) {
-    return err.statusCode;
+  if (typeof e?.statusCode === "number" && e.statusCode >= 400 && e.statusCode < 600) {
+    return e.statusCode;
   }
   return 500;
 }
 
 app.get("/api/health", (_req: Request, res: Response) => {
-  const hasKey = Boolean((process.env.GEMINI_API_KEY || "").trim());
+  const trimmedKey = (process.env.GEMINI_API_KEY || "").trim();
+  const hasKey = Boolean(trimmedKey);
   return res.json({
     ok: true,
     hasGeminiKey: hasKey,
-    keyPrefix: hasKey ? (process.env.GEMINI_API_KEY || "").trim().slice(0, 3) : null,
+    keyPrefix: hasKey ? trimmedKey.slice(0, 3) : null,
   });
 });
 
 app.post("/api/chat", async (req: Request, res: Response) => {
   try {
-    const { message, history = [], systemInstruction } = req.body || {};
+    const body = (req.body || {}) as {
+      message?: unknown;
+      history?: unknown;
+      systemInstruction?: unknown;
+    };
+    const { message, history = [], systemInstruction } = body;
 
-    if (!message || typeof message !== "string" || !message.trim()) {
+    if (typeof message !== "string" || !message.trim()) {
       return res.status(400).json({
         error: "message is required",
         status: 400,
@@ -56,7 +63,12 @@ app.post("/api/chat", async (req: Request, res: Response) => {
 
     const formattedHistory = Array.isArray(history)
       ? history
-          .filter((item) => item && (typeof item.text === "string" || typeof item.content === "string"))
+          .filter(
+            (item): item is { role?: string; text?: string; content?: string } =>
+              Boolean(item) &&
+              (typeof (item as { text?: unknown }).text === "string" ||
+                typeof (item as { content?: unknown }).content === "string")
+          )
           .map((item) => ({
             role: item.role === "model" || item.role === "assistant" ? "model" : "user",
             parts: [{ text: String(item.text ?? item.content ?? "") }],
@@ -71,22 +83,28 @@ app.post("/api/chat", async (req: Request, res: Response) => {
       },
     ];
 
+    const trimmedSystemInstruction =
+      typeof systemInstruction === "string" && systemInstruction.trim()
+        ? systemInstruction.trim()
+        : undefined;
+
     const response = await ai.models.generateContent({
       model: "gemini-2.5-flash",
       contents,
-      config:
-        typeof systemInstruction === "string" && systemInstruction.trim()
-          ? { systemInstruction: systemInstruction.trim() }
-          : undefined,
+      ...(trimmedSystemInstruction
+        ? { config: { systemInstruction: trimmedSystemInstruction } }
+        : {}),
     });
 
+    const replyText = response.text ?? "";
     return res.json({
-      reply: response.text ?? "",
-      text: response.text ?? "",
+      reply: replyText,
+      text: replyText,
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
     const status = extractStatusCode(err);
-    const message = err?.message || "Internal Server Error";
+    const e = err as { message?: unknown };
+    const message = typeof e?.message === "string" && e.message ? e.message : "Internal Server Error";
     console.error("[/api/chat] error:", err);
     return res.status(status).json({
       error: message,
@@ -98,26 +116,44 @@ app.post("/api/chat", async (req: Request, res: Response) => {
 
 app.post("/api/search", async (req: Request, res: Response) => {
   try {
-    const { query, lat, lon, radius = 1000, type = "place" } = req.body || {};
+    const body = (req.body || {}) as {
+      query?: unknown;
+      lat?: unknown;
+      lon?: unknown;
+      radius?: unknown;
+      type?: unknown;
+    };
+    const { query, lat, lon, radius = 1000, type = "place" } = body;
 
-    if (!query && (typeof lat !== "number" || typeof lon !== "number")) {
+    const hasQuery = typeof query === "string" && Boolean(query.trim());
+    const hasCoords = typeof lat === "number" && typeof lon === "number";
+
+    if (!hasQuery && !hasCoords) {
       return res.status(400).json({
         error: "query or coordinates (lat, lon) are required",
         status: 400,
       });
     }
 
-    let stations: any[] = [];
-    let places: any[] = [];
+    let stations: unknown[] = [];
+    let places: Array<{
+      id: unknown;
+      name: string;
+      lat: unknown;
+      lon: unknown;
+      tags: Record<string, unknown>;
+    }> = [];
 
-    if (typeof lat === "number" && typeof lon === "number") {
+    if (hasCoords) {
       try {
         const stationUrl = `https://express.heartrails.com/api/json?method=getStations&x=${encodeURIComponent(
           String(lon)
         )}&y=${encodeURIComponent(String(lat))}`;
         const stationResp = await fetch(stationUrl);
         if (stationResp.ok) {
-          const stationData: any = await stationResp.json();
+          const stationData = (await stationResp.json()) as {
+            response?: { station?: unknown[] };
+          };
           stations = stationData?.response?.station ?? [];
         }
       } catch (stationErr) {
@@ -141,14 +177,29 @@ app.post("/api/search", async (req: Request, res: Response) => {
           body: overpassQuery,
         });
         if (overpassResp.ok) {
-          const overpassData: any = await overpassResp.json();
-          places = (overpassData?.elements ?? []).map((el: any) => ({
-            id: el.id,
-            name: el.tags?.name || el.tags?.["name:ja"] || el.tags?.["name:en"] || "名称不明",
-            lat: el.lat,
-            lon: el.lon,
-            tags: el.tags || {},
-          }));
+          const overpassData = (await overpassResp.json()) as {
+            elements?: Array<{
+              id?: unknown;
+              lat?: unknown;
+              lon?: unknown;
+              tags?: Record<string, unknown>;
+            }>;
+          };
+          places = (overpassData?.elements ?? []).map((el) => {
+            const tags = el.tags ?? {};
+            const nameCandidate = tags.name ?? tags["name:ja"] ?? tags["name:en"];
+            const name =
+              typeof nameCandidate === "string" && nameCandidate.trim()
+                ? nameCandidate
+                : "名称不明";
+            return {
+              id: el.id,
+              name,
+              lat: el.lat,
+              lon: el.lon,
+              tags,
+            };
+          });
         }
       } catch (overpassErr) {
         console.warn("[/api/search] Overpass warning:", overpassErr);
@@ -157,9 +208,9 @@ app.post("/api/search", async (req: Request, res: Response) => {
 
     const ai = getGeminiClient();
     const promptText = [
-      query ? `検索クエリ: ${String(query)}` : "",
-      typeof lat === "number" && typeof lon === "number" ? `座標: (${lat}, ${lon}), 半径: ${radius}m` : "",
-      type ? `種別: ${String(type)}` : "",
+      hasQuery ? `検索クエリ: ${String(query).trim()}` : "",
+      hasCoords ? `座標: (${lat}, ${lon}), 半径: ${radius}m` : "",
+      typeof type === "string" && type.trim() ? `種別: ${type.trim()}` : "",
       stations.length > 0 ? `周辺駅候補: ${JSON.stringify(stations.slice(0, 5))}` : "",
       places.length > 0 ? `周辺スポット候補: ${JSON.stringify(places.slice(0, 10))}` : "",
       "上記の情報をもとに、分かりやすく整理した案内を日本語で作成してください。",
@@ -177,9 +228,10 @@ app.post("/api/search", async (req: Request, res: Response) => {
       stations,
       places,
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
     const status = extractStatusCode(err);
-    const message = err?.message || "Internal Server Error";
+    const e = err as { message?: unknown };
+    const message = typeof e?.message === "string" && e.message ? e.message : "Internal Server Error";
     console.error("[/api/search] error:", err);
     return res.status(status).json({
       error: message,
