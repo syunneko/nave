@@ -1,4 +1,3 @@
-import "dotenv/config";
 import path from "path";
 import express, { Request, Response } from "express";
 import { GoogleGenAI } from "@google/genai";
