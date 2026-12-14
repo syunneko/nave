@@ -2,6 +2,7 @@
   const COLS = 8;
   const ROWS = 7;
 
+  // 8x7 (全56コマ) スプライトシートの用途別フレーム配列 (row * 8 + col)
   const FRAME_GROUPS = {
     frontIdle: [0, 1, 2, 3, 4, 5, 6, 7],
     subtleShift: [8, 9, 10, 11, 12, 13, 14, 15],
@@ -60,8 +61,8 @@
       this.imgEl = options.imgEl || null;
       this.ctx = this.canvas ? this.canvas.getContext("2d") : null;
 
-      this.state = "idle";
-      this.gesture = null;
+      this.state = "idle"; // "idle" | "listening" | "thinking" | "speaking" | "swimming"
+      this.gesture = null; // "nod" | "excited" | "swim" | null
       this.gestureUntil = 0;
 
       this.frameIndex = 0;
@@ -74,7 +75,12 @@
       this.image.src = options.src || "/koiAI.png";
       this.image.onload = () => {
         this.loaded = true;
-        console.log("[KoiSprite] loaded:", this.image.src, this.image.naturalWidth, this.image.naturalHeight);
+        console.log(
+          "[KoiSprite] loaded:",
+          this.image.src,
+          this.image.naturalWidth,
+          this.image.naturalHeight
+        );
       };
       this.image.onerror = (e) => {
         console.error("[KoiSprite] failed to load image:", this.image.src, e);
@@ -162,6 +168,7 @@
         return activePool[Math.floor(now / this.frameInterval) % activePool.length];
       }
 
+      // idle: 正面〜わずかな角度変化をゆったり切り替え
       const cycle = elapsedSec % 6.0;
       if (cycle > 3.6 && cycle < 5.0) {
         const pool = FRAME_GROUPS.subtleShift;
@@ -306,5 +313,6 @@
 
   window.KoiSprite = controller;
   window.setKoiState = (state) => controller.setState(state);
+  window.setCharacterState = (state) => controller.setState(state);
   window.triggerKoiGesture = (gesture, ms) => controller.triggerGesture(gesture, ms);
 })();
