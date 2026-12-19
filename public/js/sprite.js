@@ -8,6 +8,7 @@ class KoiSprite {
     this.ctx = this.canvas.getContext("2d");
     this.imageSrc = imageSrc;
 
+    // 8列 × 6行（48コマ）
     this.COLS = 8;
     this.ROWS = 6;
     this.cellWidth = 0;
@@ -34,31 +35,45 @@ class KoiSprite {
       this.cellWidth = this.img.naturalWidth / this.COLS;
       this.cellHeight = this.img.naturalHeight / this.ROWS;
       console.log(
-        `[KoiSprite] loaded: ${this.imageSrc} ${this.img.naturalWidth}x${this.img.naturalHeight} (cell ${this.cellWidth.toFixed(1)}x${this.cellHeight.toFixed(1)})`
+        `[KoiSprite] loaded: ${this.img.src} ${this.img.naturalWidth}x${this.img.naturalHeight}`
       );
       this.lastFrameTime = performance.now();
-      this.tick(this.lastFrameTime);
+      this.draw();
+      this.startLoop();
     };
     this.img.onerror = () => {
-      console.error(`[KoiSprite] failed to load image: ${this.imageSrc}`);
-      this.drawFallback("画像読込失敗");
+      console.error(`[KoiSprite] failed to load: ${this.img.src}`);
+      this.drawFallback("koiAI.png 読込失敗");
     };
     this.img.src = imageSrc;
   }
 
+  startLoop() {
+    if (this.rafId !== null) cancelAnimationFrame(this.rafId);
+    const loop = (now) => {
+      this.tick(now);
+      this.rafId = requestAnimationFrame(loop);
+    };
+    this.rafId = requestAnimationFrame(loop);
+  }
+
   setAnimation(name) {
-    if (!this.animations[name]) return;
+    const anim = this.animations[name];
+    if (!anim) return;
     if (this.currentAnim !== name) {
       this.currentAnim = name;
-      this.currentFrame = this.animations[name].start;
+      this.currentFrame = anim.start;
       this.lastFrameTime = performance.now();
+      if (this.isLoaded) this.draw();
     }
   }
 
   syncCanvasSize() {
     const rect = this.canvas.getBoundingClientRect();
-    const targetW = Math.max(1, Math.round(rect.width || this.canvas.width || 300));
-    const targetH = Math.max(1, Math.round(rect.height || this.canvas.height || 300));
+    const w = Math.round(rect.width || this.canvas.clientWidth || this.canvas.width || 300);
+    const h = Math.round(rect.height || this.canvas.clientHeight || this.canvas.height || 300);
+    const targetW = Math.max(1, w);
+    const targetH = Math.max(1, h);
     if (this.canvas.width !== targetW || this.canvas.height !== targetH) {
       this.canvas.width = targetW;
       this.canvas.height = targetH;
@@ -68,28 +83,26 @@ class KoiSprite {
   drawFallback(label) {
     this.syncCanvasSize();
     this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
-    this.ctx.fillStyle = "#ef4444";
+    this.ctx.fillStyle = "#f87171";
     this.ctx.font = "14px monospace";
     this.ctx.fillText(label, 12, 28);
   }
 
   tick(now) {
     if (!this.isLoaded) return;
-
-    const anim = this.animations[this.currentAnim];
+    const anim = this.animations[this.currentAnim] || this.animations.idle;
     if (now - this.lastFrameTime >= anim.speed) {
-      this.currentFrame++;
+      this.currentFrame += 1;
       if (this.currentFrame > anim.end) {
         this.currentFrame = anim.loop ? anim.start : anim.end;
       }
       this.lastFrameTime = now;
     }
-
     this.draw();
-    this.rafId = requestAnimationFrame((t) => this.tick(t));
   }
 
   draw() {
+    if (!this.isLoaded || !this.cellWidth || !this.cellHeight) return;
     this.syncCanvasSize();
     this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
 
