@@ -4,7 +4,6 @@ let isListening = false;
 let recognition = null;
 let lastSpokenPhrase = "";
 let koiSprite = null;
-let chatHistory = [];
 
 function $(id) {
   return document.getElementById(id);

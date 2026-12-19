@@ -1,4 +1,3 @@
-let originCoords = null;
 let routeHistory = [];
 
 function getStateSetter() {
