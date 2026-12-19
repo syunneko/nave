@@ -4,9 +4,14 @@ let isListening = false;
 let recognition = null;
 let lastSpokenPhrase = "";
 let koiSprite = null;
+let chatHistory = [];
+
+function $(id) {
+  return document.getElementById(id);
+}
 
 function initKoiSprite() {
-  const canvas = document.getElementById("charCanvas");
+  const canvas = $("charCanvas");
   if (!canvas) {
     console.warn("[app.js] #charCanvas が見つかりません");
     return null;
@@ -30,6 +35,7 @@ function syncKoiAnimation(state) {
       sprite.setAnimation("talk");
       break;
     case "listening":
+    case "thinking":
       sprite.setAnimation("blink");
       break;
     case "happy":
@@ -44,6 +50,17 @@ function syncKoiAnimation(state) {
       break;
   }
 }
+
+function setCharacterState(state, message = "") {
+  syncKoiAnimation(state);
+
+  if (typeof message === "string" && message.trim()) {
+    if ($("replyText")) $("replyText").textContent = message;
+    if ($("charBubble")) $("charBubble").textContent = message;
+  }
+}
+
+window.setCharacterState = setCharacterState;
 
 async function fetchGpsOrigin() {
   if (typeof ensureOriginCoords === "function") {
@@ -93,7 +110,9 @@ function speakText(text, force = false) {
     .replace(/[*#`_~]/g, "")
     .trim();
   if (!cleaned) return;
-  if (!force && !autoSpeak && !handsFreeEnabled) return;
+  const shouldAutoSpeak = typeof autoSpeak !== "undefined" ? Boolean(autoSpeak) : false;
+  const shouldHandsFree = typeof handsFreeEnabled !== "undefined" ? Boolean(handsFreeEnabled) : false;
+  if (!force && !shouldAutoSpeak && !shouldHandsFree) return;
   if (!("speechSynthesis" in window)) return;
 
   try {
@@ -109,39 +128,32 @@ function speakText(text, force = false) {
 
     utter.onstart = () => {
       isSpeaking = true;
-      syncKoiAnimation("speaking");
-      if (typeof setCharacterState === "function") {
-        setCharacterState("speaking", cleaned);
-      }
+      setCharacterState("speaking", cleaned);
     };
 
     utter.onend = () => {
       isSpeaking = false;
-      syncKoiAnimation("idle");
-      if (typeof setCharacterState === "function") {
-        setCharacterState("idle");
-      }
-      if (handsFreeEnabled && currentMode === "voice") {
+      setCharacterState("idle");
+      if (
+        typeof handsFreeEnabled !== "undefined" &&
+        handsFreeEnabled &&
+        typeof currentMode !== "undefined" &&
+        currentMode === "voice"
+      ) {
         startVoiceRecognition();
       }
     };
 
     utter.onerror = () => {
       isSpeaking = false;
-      syncKoiAnimation("idle");
-      if (typeof setCharacterState === "function") {
-        setCharacterState("idle");
-      }
+      setCharacterState("idle");
     };
 
     lastSpokenPhrase = cleaned;
     window.speechSynthesis.speak(utter);
   } catch {
     isSpeaking = false;
-    syncKoiAnimation("idle");
-    if (typeof setCharacterState === "function") {
-      setCharacterState("idle");
-    }
+    setCharacterState("idle");
   }
 }
 
@@ -150,7 +162,7 @@ function sayShortPhrase(text, force = true) {
 }
 
 function switchCharacter(charId, announce = true) {
-  if (!CHARACTER_PROFILES[charId]) return;
+  if (typeof CHARACTER_PROFILES === "undefined" || !CHARACTER_PROFILES[charId]) return;
   currentCharId = charId;
   try {
     localStorage.setItem("navirobo_char_id", currentCharId);
@@ -164,11 +176,7 @@ function switchCharacter(charId, announce = true) {
 
   const profile = CHARACTER_PROFILES[charId];
   const msg = profile.switchMsg || profile.greeting;
-  if ($("replyText")) $("replyText").textContent = msg;
-  syncKoiAnimation("happy");
-  if (typeof setCharacterState === "function") {
-    setCharacterState("happy", msg);
-  }
+  setCharacterState("happy", msg);
 
   if (announce) {
     sayShortPhrase(msg, true);
@@ -186,10 +194,7 @@ function createSpeechRecognition() {
 
   rec.onstart = () => {
     isListening = true;
-    syncKoiAnimation("listening");
-    if (typeof setCharacterState === "function") {
-      setCharacterState("listening", "お主の声を聞いておるぞ…");
-    }
+    setCharacterState("listening", "お主の声を聞いておるぞ…");
     if ($("micBtn")) {
       $("micBtn").classList.add("is-listening");
     }
@@ -227,10 +232,7 @@ function createSpeechRecognition() {
     if ($("micBtn")) {
       $("micBtn").classList.remove("is-listening");
     }
-    syncKoiAnimation("idle");
-    if (typeof setCharacterState === "function") {
-      setCharacterState("idle");
-    }
+    setCharacterState("idle");
   };
 
   rec.onend = () => {
@@ -239,10 +241,7 @@ function createSpeechRecognition() {
       $("micBtn").classList.remove("is-listening");
     }
     if (!isSpeaking) {
-      syncKoiAnimation("idle");
-      if (typeof setCharacterState === "function") {
-        setCharacterState("idle");
-      }
+      setCharacterState("idle");
     }
   };
 
@@ -255,10 +254,7 @@ function startVoiceRecognition() {
   }
   if (!recognition) {
     const msg = "このブラウザは音声認識に対応しておらんようじゃ。文字入力を使うがよい。";
-    syncKoiAnimation("error");
-    if (typeof setCharacterState === "function") {
-      setCharacterState("error", msg);
-    }
+    setCharacterState("error", msg);
     return;
   }
   if (isListening || isSpeaking) return;
@@ -293,10 +289,10 @@ async function handleChatSend() {
 }
 
 function bindEvents() {
-  if ($("tabVoiceBtn")) {
+  if ($("tabVoiceBtn") && typeof switchScreen === "function") {
     $("tabVoiceBtn").addEventListener("click", () => switchScreen("voice"));
   }
-  if ($("tabInputBtn")) {
+  if ($("tabInputBtn") && typeof switchScreen === "function") {
     $("tabInputBtn").addEventListener("click", () => switchScreen("input"));
   }
 
@@ -341,34 +337,28 @@ function bindEvents() {
         if ($("originInput")) {
           $("originInput").value = `現在地 (${coords.lat.toFixed(4)}, ${coords.lon.toFixed(4)})`;
         }
-        const msg = toElderSpeechStyle("現在地を取得したぞ。近くの駅やお店も案内できるのじゃ。");
-        syncKoiAnimation("happy");
-        if (typeof setCharacterState === "function") {
-          setCharacterState("happy", msg);
-        }
+        const raw = "現在地を取得したぞ。近くの駅やお店も案内できるのじゃ。";
+        const msg = typeof toElderSpeechStyle === "function" ? toElderSpeechStyle(raw) : raw;
+        setCharacterState("happy", msg);
       } else {
-        const msg = toElderSpeechStyle(
-          "位置情報を取得できなかったぞ。ブラウザの設定を確認するがよい。"
-        );
-        syncKoiAnimation("error");
-        if (typeof setCharacterState === "function") {
-          setCharacterState("error", msg);
-        }
+        const raw = "位置情報を取得できなかったぞ。ブラウザの設定を確認するがよい。";
+        const msg = typeof toElderSpeechStyle === "function" ? toElderSpeechStyle(raw) : raw;
+        setCharacterState("error", msg);
       }
     });
   }
 
-  if ($("openSettingsBtn")) {
+  if ($("openSettingsBtn") && typeof openSettingsModal === "function") {
     $("openSettingsBtn").addEventListener("click", openSettingsModal);
   }
-  if ($("closeSettingsBtn")) {
+  if ($("closeSettingsBtn") && typeof closeSettingsModal === "function") {
     $("closeSettingsBtn").addEventListener("click", closeSettingsModal);
   }
-  if ($("saveSettingsBtn")) {
+  if ($("saveSettingsBtn") && typeof saveSettingsModal === "function") {
     $("saveSettingsBtn").addEventListener("click", saveSettingsModal);
   }
 
-  if ($("handsFreeToggle")) {
+  if ($("handsFreeToggle") && typeof syncHandsFree === "function") {
     $("handsFreeToggle").addEventListener("change", (e) => {
       syncHandsFree(e.target.checked);
     });
@@ -376,8 +366,12 @@ function bindEvents() {
 
   if ($("autoSpeakToggle")) {
     $("autoSpeakToggle").addEventListener("change", (e) => {
-      autoSpeak = Boolean(e.target.checked);
-      updateSettingsSummary();
+      if (typeof autoSpeak !== "undefined") {
+        autoSpeak = Boolean(e.target.checked);
+      }
+      if (typeof updateSettingsSummary === "function") {
+        updateSettingsSummary();
+      }
     });
   }
 
@@ -392,16 +386,17 @@ function bindEvents() {
 async function initApp() {
   initKoiSprite();
   bindEvents();
-  switchScreen(currentMode);
-  updateSettingsSummary();
+
+  if (typeof switchScreen === "function" && typeof currentMode !== "undefined") {
+    switchScreen(currentMode);
+  }
+  if (typeof updateSettingsSummary === "function") {
+    updateSettingsSummary();
+  }
 
   const profile = typeof getCharProfile === "function" ? getCharProfile() : null;
   const greeting = profile?.greeting || "うむ、お主か。どこへ向かうのじゃ？";
-  if ($("replyText")) $("replyText").textContent = greeting;
-  syncKoiAnimation("idle");
-  if (typeof setCharacterState === "function") {
-    setCharacterState("idle", greeting);
-  }
+  setCharacterState("idle", greeting);
 
   const coords = await fetchGpsOrigin();
   if (coords && typeof fetchNearbyStops === "function") {
