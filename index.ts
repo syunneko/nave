@@ -14,8 +14,15 @@ const PORT = Number(process.env.PORT) || 3000;
 app.use(express.json({ limit: "2mb" }));
 app.use(express.static(path.join(process.cwd(), "public")));
 
+function normalizeApiKey(raw: string | undefined): string {
+  return String(raw ?? "")
+    .trim()
+    .replace(/^["']+|["']+$/g, "")
+    .trim();
+}
+
 function getGeminiApiKey(): string {
-  const key = (process.env.GEMINI_API_KEY || "").trim();
+  const key = normalizeApiKey(process.env.GEMINI_API_KEY);
   if (!key) {
     throw new Error("GEMINI_API_KEY is not set");
   }
@@ -24,7 +31,7 @@ function getGeminiApiKey(): string {
 
 function getGeminiClient(): GoogleGenAI {
   const apiKey = getGeminiApiKey();
-  return new GoogleGenAI({ apiKey });
+  return new GoogleGenAI({ apiKey, vertexai: false });
 }
 
 function extractStatusCode(err: unknown): number {
@@ -41,14 +48,15 @@ function extractStatusCode(err: unknown): number {
 // ヘルスチェック
 app.get("/api/health", (_req: Request, res: Response) => {
   const rawKey = process.env.GEMINI_API_KEY ?? "";
-  const trimmedKey = rawKey.trim();
-  const hasKey = Boolean(trimmedKey);
+  const normalizedKey = normalizeApiKey(rawKey);
+  const hasKey = Boolean(normalizedKey);
   return res.json({
     ok: true,
     hasGeminiKey: hasKey,
-    keyLength: trimmedKey.length,
-    keyPrefix: trimmedKey ? trimmedKey.slice(0, 4) : null,
-    hasWhitespaceOrNewline: /\s/.test(rawKey),
+    keyLength: normalizedKey.length,
+    keyPrefix: normalizedKey ? normalizedKey.slice(0, 6) : null,
+    startsWithAIza: normalizedKey.startsWith("AIza"),
+    hadQuotesOrWhitespace: rawKey !== normalizedKey,
   });
 });
 
@@ -122,7 +130,16 @@ app.post("/api/search", async (req: Request, res: Response) => {
     const ai = getGeminiClient();
     const response = await ai.models.generateContent({
       model: "gemini-2.5-flash",
-      contents: [{ role: "user", parts: [{ text: `検索クエリ: ${query.trim()}\nこのトピックについてわかりやすく解説してください。` }] }],
+      contents: [
+        {
+          role: "user",
+          parts: [
+            {
+              text: `検索クエリ: ${query.trim()}\nこのトピックについてわかりやすく解説してください。`,
+            },
+          ],
+        },
+      ],
     });
 
     return res.json({ summary: response.text ?? "" });
