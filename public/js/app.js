@@ -5,12 +5,11 @@ let recognition = null;
 let lastSpokenPhrase = "";
 let koiSprite = null;
 
-function $(id) {
-  return document.getElementById(id);
-}
+const byId = (id) =>
+  typeof window.$ === "function" ? window.$(id) : document.getElementById(id);
 
 function initKoiSprite() {
-  const canvas = $("charCanvas");
+  const canvas = byId("charCanvas");
   if (!canvas) {
     console.warn("[app.js] #charCanvas が見つかりません");
     return null;
@@ -54,8 +53,8 @@ function setCharacterState(state, message = "") {
   syncKoiAnimation(state);
 
   if (typeof message === "string" && message.trim()) {
-    if ($("replyText")) $("replyText").textContent = message;
-    if ($("charBubble")) $("charBubble").textContent = message;
+    if (byId("replyText")) byId("replyText").textContent = message;
+    if (byId("charBubble")) byId("charBubble").textContent = message;
   }
 }
 
@@ -194,8 +193,8 @@ function createSpeechRecognition() {
   rec.onstart = () => {
     isListening = true;
     setCharacterState("listening", "お主の声を聞いておるぞ…");
-    if ($("micBtn")) {
-      $("micBtn").classList.add("is-listening");
+    if (byId("micBtn")) {
+      byId("micBtn").classList.add("is-listening");
     }
   };
 
@@ -213,13 +212,13 @@ function createSpeechRecognition() {
     }
 
     const display = (finalText || interim).trim();
-    if (display && $("charBubble")) {
-      $("charBubble").textContent = display;
+    if (display && byId("charBubble")) {
+      byId("charBubble").textContent = display;
     }
 
     if (finalText.trim()) {
       const submitted = finalText.trim();
-      if ($("chatInput")) $("chatInput").value = submitted;
+      if (byId("chatInput")) byId("chatInput").value = submitted;
       if (typeof handleUserUtterance === "function") {
         handleUserUtterance(submitted);
       }
@@ -228,16 +227,16 @@ function createSpeechRecognition() {
 
   rec.onerror = () => {
     isListening = false;
-    if ($("micBtn")) {
-      $("micBtn").classList.remove("is-listening");
+    if (byId("micBtn")) {
+      byId("micBtn").classList.remove("is-listening");
     }
     setCharacterState("idle");
   };
 
   rec.onend = () => {
     isListening = false;
-    if ($("micBtn")) {
-      $("micBtn").classList.remove("is-listening");
+    if (byId("micBtn")) {
+      byId("micBtn").classList.remove("is-listening");
     }
     if (!isSpeaking) {
       setCharacterState("idle");
@@ -277,7 +276,7 @@ function stopVoiceRecognition() {
 }
 
 async function handleChatSend() {
-  const input = $("chatInput");
+  const input = byId("chatInput");
   const text = String(input?.value || "").trim();
   if (!text) return;
 
@@ -288,15 +287,15 @@ async function handleChatSend() {
 }
 
 function bindEvents() {
-  if ($("tabVoiceBtn") && typeof switchScreen === "function") {
-    $("tabVoiceBtn").addEventListener("click", () => switchScreen("voice"));
+  if (byId("tabVoiceBtn") && typeof switchScreen === "function") {
+    byId("tabVoiceBtn").addEventListener("click", () => switchScreen("voice"));
   }
-  if ($("tabInputBtn") && typeof switchScreen === "function") {
-    $("tabInputBtn").addEventListener("click", () => switchScreen("input"));
+  if (byId("tabInputBtn") && typeof switchScreen === "function") {
+    byId("tabInputBtn").addEventListener("click", () => switchScreen("input"));
   }
 
-  if ($("micBtn")) {
-    $("micBtn").addEventListener("click", () => {
+  if (byId("micBtn")) {
+    byId("micBtn").addEventListener("click", () => {
       if (isListening) {
         stopVoiceRecognition();
       } else {
@@ -305,12 +304,12 @@ function bindEvents() {
     });
   }
 
-  if ($("sendBtn")) {
-    $("sendBtn").addEventListener("click", handleChatSend);
+  if (byId("sendBtn")) {
+    byId("sendBtn").addEventListener("click", handleChatSend);
   }
 
-  if ($("chatInput")) {
-    $("chatInput").addEventListener("keydown", (e) => {
+  if (byId("chatInput")) {
+    byId("chatInput").addEventListener("keydown", (e) => {
       if (e.key === "Enter" && !e.isComposing) {
         e.preventDefault();
         handleChatSend();
@@ -318,23 +317,23 @@ function bindEvents() {
     });
   }
 
-  if ($("searchRouteBtn")) {
-    $("searchRouteBtn").addEventListener("click", () => {
+  if (byId("searchRouteBtn")) {
+    byId("searchRouteBtn").addEventListener("click", () => {
       if (typeof searchRoute === "function") {
         searchRoute({
-          origin: $("originInput")?.value || "",
-          destination: $("destInput")?.value || "",
+          origin: byId("originInput")?.value || "",
+          destination: byId("destInput")?.value || "",
         });
       }
     });
   }
 
-  if ($("gpsBtn")) {
-    $("gpsBtn").addEventListener("click", async () => {
+  if (byId("gpsBtn")) {
+    byId("gpsBtn").addEventListener("click", async () => {
       const coords = await fetchGpsOrigin();
       if (coords) {
-        if ($("originInput")) {
-          $("originInput").value = `現在地 (${coords.lat.toFixed(4)}, ${coords.lon.toFixed(4)})`;
+        if (byId("originInput")) {
+          byId("originInput").value = `現在地 (${coords.lat.toFixed(4)}, ${coords.lon.toFixed(4)})`;
         }
         const raw = "現在地を取得したぞ。近くの駅やお店も案内できるのじゃ。";
         const msg = typeof toElderSpeechStyle === "function" ? toElderSpeechStyle(raw) : raw;
@@ -347,24 +346,24 @@ function bindEvents() {
     });
   }
 
-  if ($("openSettingsBtn") && typeof openSettingsModal === "function") {
-    $("openSettingsBtn").addEventListener("click", openSettingsModal);
+  if (byId("openSettingsBtn") && typeof openSettingsModal === "function") {
+    byId("openSettingsBtn").addEventListener("click", openSettingsModal);
   }
-  if ($("closeSettingsBtn") && typeof closeSettingsModal === "function") {
-    $("closeSettingsBtn").addEventListener("click", closeSettingsModal);
+  if (byId("closeSettingsBtn") && typeof closeSettingsModal === "function") {
+    byId("closeSettingsBtn").addEventListener("click", closeSettingsModal);
   }
-  if ($("saveSettingsBtn") && typeof saveSettingsModal === "function") {
-    $("saveSettingsBtn").addEventListener("click", saveSettingsModal);
+  if (byId("saveSettingsBtn") && typeof saveSettingsModal === "function") {
+    byId("saveSettingsBtn").addEventListener("click", saveSettingsModal);
   }
 
-  if ($("handsFreeToggle") && typeof syncHandsFree === "function") {
-    $("handsFreeToggle").addEventListener("change", (e) => {
+  if (byId("handsFreeToggle") && typeof syncHandsFree === "function") {
+    byId("handsFreeToggle").addEventListener("change", (e) => {
       syncHandsFree(e.target.checked);
     });
   }
 
-  if ($("autoSpeakToggle")) {
-    $("autoSpeakToggle").addEventListener("change", (e) => {
+  if (byId("autoSpeakToggle")) {
+    byId("autoSpeakToggle").addEventListener("change", (e) => {
       if (typeof autoSpeak !== "undefined") {
         autoSpeak = Boolean(e.target.checked);
       }
