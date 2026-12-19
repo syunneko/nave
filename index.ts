@@ -1,7 +1,6 @@
 import fs from "fs";
 import path from "path";
 import express, { Request, Response } from "express";
-import { GoogleGenAI } from "@google/genai";
 
 const envPath = path.join(process.cwd(), ".env");
 if (fs.existsSync(envPath) && typeof process.loadEnvFile === "function") {
@@ -10,6 +9,8 @@ if (fs.existsSync(envPath) && typeof process.loadEnvFile === "function") {
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
+const GEMINI_MODEL = "gemini-2.5-flash";
+const GEMINI_ENDPOINT = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`;
 
 app.use(express.json({ limit: "2mb" }));
 app.use(express.static(path.join(process.cwd(), "public")));
@@ -29,9 +30,63 @@ function getGeminiApiKey(): string {
   return key;
 }
 
-function getGeminiClient(): GoogleGenAI {
+type GeminiContent = {
+  role: "user" | "model";
+  parts: Array<{ text: string }>;
+};
+
+async function callGeminiGenerateContent(params: {
+  contents: GeminiContent[];
+  systemInstruction?: string;
+}): Promise<string> {
   const apiKey = getGeminiApiKey();
-  return new GoogleGenAI({ apiKey, vertexai: false });
+
+  const payload: {
+    contents: GeminiContent[];
+    systemInstruction?: { parts: Array<{ text: string }> };
+  } = {
+    contents: params.contents,
+  };
+
+  if (params.systemInstruction && params.systemInstruction.trim()) {
+    payload.systemInstruction = {
+      parts: [{ text: params.systemInstruction.trim() }],
+    };
+  }
+
+  const res = await fetch(GEMINI_ENDPOINT, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "x-goog-api-key": apiKey,
+    },
+    body: JSON.stringify(payload),
+  });
+
+  const rawText = await res.text();
+  let parsed: {
+    candidates?: Array<{
+      content?: { parts?: Array<{ text?: string }> };
+    }>;
+    error?: { message?: string };
+  } | null = null;
+
+  try {
+    parsed = rawText ? JSON.parse(rawText) : null;
+  } catch {
+    parsed = null;
+  }
+
+  if (!res.ok) {
+    const err = new Error(rawText || `HTTP ${res.status}`) as Error & { status?: number };
+    err.status = res.status;
+    throw err;
+  }
+
+  const parts = parsed?.candidates?.[0]?.content?.parts ?? [];
+  return parts
+    .map((p) => (typeof p?.text === "string" ? p.text : ""))
+    .join("");
 }
 
 function extractStatusCode(err: unknown): number {
@@ -74,9 +129,7 @@ app.post("/api/chat", async (req: Request, res: Response) => {
       return res.status(400).json({ error: "message is required", status: 400 });
     }
 
-    const ai = getGeminiClient();
-
-    const formattedHistory = Array.isArray(history)
+    const formattedHistory: GeminiContent[] = Array.isArray(history)
       ? history
           .filter(
             (item): item is { role?: string; text?: string; content?: string } =>
@@ -90,7 +143,7 @@ app.post("/api/chat", async (req: Request, res: Response) => {
           }))
       : [];
 
-    const contents = [
+    const contents: GeminiContent[] = [
       ...formattedHistory,
       { role: "user", parts: [{ text: message.trim() }] },
     ];
@@ -100,13 +153,11 @@ app.post("/api/chat", async (req: Request, res: Response) => {
         ? systemInstruction.trim()
         : "あなたは威厳がありつつも親しみやすい赤黒の錦鯉キャラクターです。威勢よく回答してください。";
 
-    const response = await ai.models.generateContent({
-      model: "gemini-2.5-flash",
+    const replyText = await callGeminiGenerateContent({
       contents,
-      config: { systemInstruction: trimmedSystemInstruction },
+      systemInstruction: trimmedSystemInstruction,
     });
 
-    const replyText = response.text ?? "";
     return res.json({ reply: replyText, text: replyText });
   } catch (err: unknown) {
     const status = extractStatusCode(err);
@@ -127,9 +178,7 @@ app.post("/api/search", async (req: Request, res: Response) => {
       return res.status(400).json({ error: "query is required", status: 400 });
     }
 
-    const ai = getGeminiClient();
-    const response = await ai.models.generateContent({
-      model: "gemini-2.5-flash",
+    const summary = await callGeminiGenerateContent({
       contents: [
         {
           role: "user",
@@ -142,7 +191,7 @@ app.post("/api/search", async (req: Request, res: Response) => {
       ],
     });
 
-    return res.json({ summary: response.text ?? "" });
+    return res.json({ summary });
   } catch (err: unknown) {
     const status = extractStatusCode(err);
     const e = err as { message?: unknown };
