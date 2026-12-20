@@ -2,6 +2,8 @@
   const state = window.KoiState;
   const $ = (id) => document.getElementById(id);
 
+  const MAX_SPOKEN_SPOTS = 2;
+
   const sprite = new window.KoiSprite("koiCanvas", {
     sheetSrc: "./assets/KoiAI.png",
     onStatus: (msg) => {
@@ -96,8 +98,11 @@
 
   function prioritizeSpotsByMessage(spots, message) {
     const keywords = detectFoodKeywords(message);
-    if (keywords.length === 0 || !Array.isArray(spots) || spots.length === 0) {
-      return spots || [];
+    if (!Array.isArray(spots) || spots.length === 0) {
+      return [];
+    }
+    if (keywords.length === 0) {
+      return spots.slice(0, MAX_SPOKEN_SPOTS);
     }
 
     const matched = [];
@@ -110,7 +115,8 @@
         others.push(spot);
       }
     }
-    return matched.length > 0 ? [...matched, ...others] : spots;
+    const ordered = matched.length > 0 ? [...matched, ...others] : spots;
+    return ordered.slice(0, MAX_SPOKEN_SPOTS);
   }
 
   function detectRequestedCategories(message) {
@@ -165,10 +171,11 @@
     const list = $("spotsList");
     if (!list) return;
 
-    const items =
+    const items = (
       state.activeCategory === "all"
         ? state.spots
-        : state.spots.filter((s) => s.category === state.activeCategory);
+        : state.spots.filter((s) => s.category === state.activeCategory)
+    ).slice(0, MAX_SPOKEN_SPOTS);
 
     if (items.length === 0) {
       list.innerHTML = `<li class="spot-item"><span class="spot-meta">まだ検索されていません（話しかけるか📍で取得）</span></li>`;
@@ -176,7 +183,6 @@
     }
 
     list.innerHTML = items
-      .slice(0, 25)
       .map(
         (s) => `
         <li class="spot-item">
@@ -185,6 +191,16 @@
         </li>`
       )
       .join("");
+  }
+
+  // 音声読み上げ用：「120m」「km」を誤読（「えん」等）されない単位に置換
+  function formatSpeechText(text) {
+    return String(text || "")
+      .replace(/[・[\]]/g, " ")
+      .replace(/(\d+(?:\.\d+)?)\s*km\b/gi, "$1キロメートル")
+      .replace(/(\d+)\s*m(?=(?:[、。）」』\s]|$))/gi, "$1メートル")
+      .replace(/\s+/g, " ")
+      .trim();
   }
 
   function speak(text, options = {}) {
@@ -201,7 +217,7 @@
       if (cancelPrevious) {
         window.speechSynthesis.cancel();
       }
-      const cleaned = String(text || "").replace(/[・[\]]/g, " ").trim();
+      const cleaned = formatSpeechText(text);
       if (!cleaned) {
         sprite.setMode("idle");
         if (onDone) onDone();
@@ -263,7 +279,8 @@
 
     if (badge) badge.textContent = "周辺スポット検索中…";
     try {
-      state.spots = await window.KoiApi.fetchNearbySpots(coords);
+      const fetched = await window.KoiApi.fetchNearbySpots(coords);
+      state.spots = fetched.slice(0, MAX_SPOKEN_SPOTS);
       renderSpots();
       if (badge) badge.textContent = `取得完了（${state.spots.length}件）`;
     } catch (err) {
