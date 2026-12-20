@@ -28,10 +28,7 @@
   let lastQueryAt = 0;
   let askingInFlight = false;
 
-  const TILE_TEMPLATES = [
-    "https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png",
-    "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
-  ];
+  const TILE_TEMPLATES = ["/api/tile/{z}/{x}/{y}.png"];
   const tileImageCache = new Map();
 
   const FOOD_KEYWORD_GROUPS = [
@@ -415,8 +412,6 @@
     }
 
     const img = new Image();
-    img.crossOrigin = "anonymous";
-    img.referrerPolicy = "strict-origin-when-cross-origin";
     const entry = { status: "loading", img };
     tileImageCache.set(url, entry);
 
@@ -458,7 +453,8 @@
     canvas.height = Math.round(cssH * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    ctx.fillStyle = "#101826";
+    // 普通の地図になじむ明るめの下地
+    ctx.fillStyle = "#e8eef2";
     ctx.fillRect(0, 0, cssW, cssH);
 
     const rawPoints =
@@ -543,7 +539,7 @@
     }
 
     if (!drewAnyTile) {
-      ctx.strokeStyle = "rgba(148, 163, 184, 0.22)";
+      ctx.strokeStyle = "rgba(15, 23, 42, 0.14)";
       ctx.lineWidth = 1.5;
       for (let x = 0; x <= cssW; x += 48) {
         ctx.beginPath();
@@ -559,14 +555,16 @@
       }
     }
 
-    ctx.fillStyle = "#e2e8f0";
+    // 方位記号
+    ctx.fillStyle = "#0f172a";
     ctx.font = "bold 13px sans-serif";
     ctx.fillText("N ↑", cssW - 42, 26);
 
+    // ルート線（白縁＋青線）
     ctx.save();
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
-    ctx.strokeStyle = "rgba(15, 23, 42, 0.9)";
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.92)";
     ctx.lineWidth = 9;
     ctx.beginPath();
     points.forEach(([lat, lon], idx) => {
@@ -576,31 +574,34 @@
     });
     ctx.stroke();
 
-    ctx.strokeStyle = "#f0b85a";
+    ctx.strokeStyle = "#2563eb";
     ctx.lineWidth = 5;
     ctx.stroke();
     ctx.restore();
 
+    // 現在地（青）
     const [sx, sy] = toXY(fromLat, fromLon);
-    ctx.fillStyle = "rgba(56, 189, 248, 0.3)";
+    ctx.fillStyle = "rgba(37, 99, 235, 0.25)";
     ctx.beginPath();
     ctx.arc(sx, sy, 16, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = "#38bdf8";
+    ctx.fillStyle = "#2563eb";
     ctx.beginPath();
     ctx.arc(sx, sy, 8, 0, Math.PI * 2);
     ctx.fill();
 
+    // 目的地（赤）
     const [dx, dy] = toXY(toLat, toLon);
-    ctx.fillStyle = "rgba(224, 70, 54, 0.32)";
+    ctx.fillStyle = "rgba(220, 38, 38, 0.28)";
     ctx.beginPath();
     ctx.arc(dx, dy, 18, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = "#e04636";
+    ctx.fillStyle = "#dc2626";
     ctx.beginPath();
     ctx.arc(dx, dy, 10, 0, Math.PI * 2);
     ctx.fill();
 
+    // ラベル
     ctx.font = "bold 13px sans-serif";
     const drawBadge = (label, x, y, bg) => {
       const tw = ctx.measureText(label).width;
@@ -614,8 +615,8 @@
       ctx.fillText(label, bx + 7, by + 15);
     };
 
-    drawBadge("現在地", sx, sy + 16, "rgba(2, 132, 199, 0.92)");
-    drawBadge(spot.name || "目的地", dx, dy - 34, "rgba(185, 28, 28, 0.92)");
+    drawBadge("現在地", sx, sy + 16, "rgba(29, 78, 216, 0.94)");
+    drawBadge(spot.name || "目的地", dx, dy - 34, "rgba(185, 28, 28, 0.94)");
   }
 
   async function openGuideMapForMessage(message) {
