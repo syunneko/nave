@@ -3,138 +3,57 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>ナビゲート＆周辺スポット案内</title>
+  <title>錦鯉ナビ｜周辺スポット案内</title>
   <link rel="stylesheet" href="./style.css" />
 </head>
-<body class="app-body">
-  <div class="app-shell">
-    <header class="app-header">
-      <div class="brand-group">
-        <span class="brand-title">ナビゲート＆周辺案内</span>
-        <span id="settingsSummary" class="settings-pill">コイロボ / 自動読み上げ</span>
-      </div>
-
+<body>
+  <main class="app">
+    <header class="header">
+      <h1>錦鯉ナビ</h1>
       <div class="header-actions">
-        <button id="tabVoiceBtn" type="button" class="tab-btn is-active">音声・対話</button>
-        <button id="tabInputBtn" type="button" class="tab-btn">経路検索</button>
-        <button id="openSettingsBtn" type="button" class="icon-btn">設定</button>
+        <button id="gpsBtn" type="button" class="btn">現在地を更新</button>
+        <label class="toggle">
+          <input id="autoSpeakToggle" type="checkbox" checked />
+          <span>自動読み上げ</span>
+        </label>
       </div>
     </header>
 
-    <main class="app-main">
-      <!-- キャラクター＆発話エリア -->
-      <section class="character-panel" aria-label="ナビゲートキャラクター">
-        <div class="stage-wrap">
-          <canvas id="charCanvas" width="240" height="240" class="char-canvas"></canvas>
-          <img id="charImg" alt="ナビゲートキャラクター" class="char-img is-hidden" />
-        </div>
-
-        <div class="bubble-wrap">
-          <div id="charBubble" class="user-bubble">ここに認識した言葉が表示されます</div>
-          <div id="replyText" class="reply-box">うむ、お主か。近くの駅やお店、あるいは行きたい場所を申すがよい。</div>
-        </div>
-      </section>
-
-      <!-- 画面1: 音声・対話モード -->
-      <section id="voiceScreen" class="screen-panel">
-        <div class="voice-controls">
-          <button id="micBtn" type="button" class="mic-btn">
-            <span class="mic-label">マイクで話す</span>
-          </button>
-          <button id="gpsBtn" type="button" class="secondary-btn">現在地を取得</button>
-        </div>
-
-        <div class="chat-form">
-          <input
-            id="chatInput"
-            type="text"
-            class="text-input"
-            placeholder="例：近くの駅や各お店などしらべておしえてほしい"
-            autocomplete="off"
-          />
-          <button id="sendBtn" type="button" class="primary-btn">送信</button>
-        </div>
-      </section>
-
-      <!-- 画面2: 経路検索モード -->
-      <section id="inputScreen" class="screen-panel is-hidden">
-        <div class="route-form">
-          <div class="field-row">
-            <label for="originInput" class="field-label">出発地</label>
-            <div class="field-inline">
-              <input
-                id="originInput"
-                type="text"
-                class="text-input"
-                placeholder="現在地または出発駅"
-              />
-              <button id="routeGpsBtn" type="button" class="secondary-btn">GPS</button>
-            </div>
-          </div>
-
-          <div class="field-row">
-            <label for="destInput" class="field-label">目的地</label>
-            <input
-              id="destInput"
-              type="text"
-              class="text-input"
-              placeholder="例：博多駅、天神駅"
-            />
-          </div>
-
-          <div class="field-actions">
-            <button id="searchRouteBtn" type="button" class="primary-btn">経路を検索</button>
-          </div>
-        </div>
-
-        <div id="routeCards" class="route-cards"></div>
-      </section>
-    </main>
-  </div>
-
-  <!-- 設定モーダル -->
-  <div id="settingsModal" class="modal-backdrop is-hidden" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
-    <div class="modal-card">
-      <div class="modal-header">
-        <h2 id="settingsTitle" class="modal-title">案内・キャラクター設定</h2>
-        <button id="closeSettingsBtn" type="button" class="close-btn" aria-label="閉じる">×</button>
+    <section class="stage">
+      <canvas id="koiCanvas" width="220" height="220"></canvas>
+      <div class="speech">
+        <div id="userBubble" class="user-bubble">ここに話した言葉が出ます</div>
+        <div id="koiReply" class="koi-reply">うむ、近くの駅・バス停・服屋・焼肉屋を聞くがよい！</div>
+        <div id="statusBadge" class="status-badge">待機中</div>
       </div>
+    </section>
 
-      <div class="modal-body">
-        <div class="setting-group">
-          <div class="setting-label">キャラクター選択</div>
-          <div id="charSelectList" class="char-select-list">
-            <label class="char-option">
-              <input type="radio" name="charChoice" value="koi" />
-              <span>🐟 コイロボ（長老）</span>
-            </label>
-            <label class="char-option">
-              <input type="radio" name="charChoice" value="robo" />
-              <span>🤖 ナビロボ（ロボ）</span>
-            </label>
-            <label class="char-option">
-              <input type="radio" name="charChoice" value="ideal" />
-              <span>✨ ミライナビ（ナビ）</span>
-            </label>
-          </div>
+    <section class="quick-chips">
+      <button type="button" class="chip" data-prompt="近くの駅とバス停を教えて">駅・バス停</button>
+      <button type="button" class="chip" data-prompt="近くの服屋を教えて">服屋</button>
+      <button type="button" class="chip" data-prompt="近くの焼肉屋を教えて">焼肉屋</button>
+    </section>
+
+    <section class="controls">
+      <button id="micBtn" type="button" class="btn btn-primary">マイクで話す</button>
+      <input id="chatInput" type="text" placeholder="例：近くの焼肉屋と服屋を教えて" />
+      <button id="sendBtn" type="button" class="btn">送信</button>
+    </section>
+
+    <section class="spots-section">
+      <div class="spots-header">
+        <h2>周辺スポット</h2>
+        <div class="filters">
+          <button type="button" class="filter-btn is-active" data-cat="all">すべて</button>
+          <button type="button" class="filter-btn" data-cat="station">駅</button>
+          <button type="button" class="filter-btn" data-cat="bus_stop">バス停</button>
+          <button type="button" class="filter-btn" data-cat="clothes">服屋</button>
+          <button type="button" class="filter-btn" data-cat="yakiniku">焼肉屋</button>
         </div>
-
-        <label class="toggle-row">
-          <span>音声を自動読み上げする</span>
-          <input id="autoSpeakToggle" type="checkbox" checked />
-        </label>
-
-        <label class="toggle-row">
-          <span>ハンズフリー連続対話</span>
-          <input id="handsFreeToggle" type="checkbox" />
-        </label>
       </div>
-
-      <div class="modal-footer">
-        <button id="saveSettingsBtn" type="button" class="primary-btn">保存して閉じる</button>
-      </div>
-    </div>
-  </div>
+      <ul id="spotsList" class="spots-list"></ul>
+    </section>
+  </main>
 
   <script src="./js/state.js"></script>
   <script src="./js/sprite.js"></script>
