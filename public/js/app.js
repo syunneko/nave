@@ -364,11 +364,11 @@
     askKoi(text);
   }
 
-  document.addEventListener("DOMContentLoaded", () => {
+  document.addEventListener("DOMContentLoaded", async () => {
     initVoice();
 
     const badge = $("statusBadge");
-    if (badge) badge.textContent = "待機中（話しかけると検索）";
+    if (badge) badge.textContent = "現在地を確認中…";
     renderSpots();
 
     $("gpsBtn")?.addEventListener("click", refreshLocationAndSpotsManual);
@@ -410,5 +410,18 @@
         renderSpots();
       });
     });
+
+    const initialCoords = await window.KoiApi.getCurrentCoords({
+      forceHighAccuracy: false,
+      onError: (msg) => {
+        if (badge) badge.textContent = msg;
+      },
+    });
+
+    if (badge) {
+      badge.textContent = initialCoords
+        ? "現在地OK（話しかけると検索）"
+        : "待機中（📍または話しかけて取得）";
+    }
   });
 })();
