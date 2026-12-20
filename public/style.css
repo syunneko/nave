@@ -1,7 +1,7 @@
 :root {
   --bg-deep: #0b0e16;
-  --bg-card: rgba(19, 24, 38, 0.88);
-  --bg-glass: rgba(14, 18, 28, 0.72);
+  --bg-card: rgba(19, 24, 38, 0.9);
+  --bg-glass: rgba(14, 18, 28, 0.78);
   --line: rgba(255, 255, 255, 0.12);
   --text: #f3f5fa;
   --text-muted: #9aa4bc;
@@ -19,29 +19,29 @@ html,
 body {
   margin: 0;
   padding: 0;
-  height: 100%;
+  min-height: 100dvh;
   background: radial-gradient(circle at 50% 15%, #1d2236 0%, var(--bg-deep) 65%);
   color: var(--text);
   font-family: -apple-system, BlinkMacSystemFont, "Hiragino Kaku Gothic ProN", "Yu Gothic", sans-serif;
-  overflow: hidden;
 }
 
 .app-shell {
   display: flex;
   flex-direction: column;
-  height: 100dvh;
+  min-height: 100dvh;
   max-width: 1200px;
   margin: 0 auto;
 }
 
-/* ヘッダー */
 .app-header {
+  position: sticky;
+  top: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
   padding: 10px 14px;
   border-bottom: 1px solid var(--line);
-  background: rgba(11, 14, 22, 0.85);
+  background: rgba(11, 14, 22, 0.92);
   backdrop-filter: blur(10px);
   z-index: 20;
 }
@@ -64,7 +64,6 @@ body {
   margin: 0;
   font-size: 16px;
   font-weight: 700;
-  letter-spacing: 0.03em;
 }
 
 .header-actions {
@@ -80,7 +79,7 @@ body {
   border: 1px solid var(--line);
   padding: 4px 8px;
   border-radius: 999px;
-  max-width: 170px;
+  max-width: 150px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -101,91 +100,74 @@ body {
   justify-content: center;
 }
 
-.icon-btn:active {
-  transform: scale(0.95);
-}
-
-/* メインレイアウト（PCは2カラム） */
 .main-layout {
   flex: 1;
-  min-height: 0;
   display: grid;
   grid-template-columns: 1fr 340px;
   gap: 14px;
-  padding: 12px 14px;
+  padding: 12px 14px 16px;
 }
 
-/* 対話ステージ */
 .talk-stage {
-  position: relative;
   display: flex;
   flex-direction: column;
-  min-height: 0;
   border-radius: 20px;
   border: 1px solid var(--line);
-  background: linear-gradient(180deg, rgba(24, 30, 48, 0.65) 0%, rgba(11, 14, 22, 0.92) 100%);
+  background: linear-gradient(180deg, rgba(24, 30, 48, 0.72) 0%, rgba(11, 14, 22, 0.96) 100%);
   overflow: hidden;
 }
 
 .koi-stage-bg {
   position: relative;
-  flex: 1;
-  min-height: 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding-top: 8px;
+  padding: 14px 12px 6px;
+  min-height: 220px;
 }
 
 .koi-aura {
   position: absolute;
-  width: 260px;
-  height: 260px;
+  width: 230px;
+  height: 230px;
   border-radius: 50%;
   background: radial-gradient(circle, rgba(224, 70, 54, 0.24) 0%, transparent 70%);
   pointer-events: none;
-  z-index: 0;
 }
 
 #koiCanvas {
   position: relative;
   z-index: 1;
-  width: min(76vw, 340px);
-  height: min(76vw, 340px);
-  max-height: 100%;
-  object-fit: contain;
+  width: min(68vw, 280px);
+  height: min(68vw, 280px);
   border-radius: 14px;
   background: radial-gradient(circle at 50% 55%, rgba(217, 56, 41, 0.16), rgba(18, 20, 28, 0.85) 72%);
 }
 
-/* 吹き出し */
 .dialogue-overlay {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 0 14px 8px;
-  z-index: 3;
+  padding: 0 14px 10px;
 }
 
 .user-bubble {
   align-self: flex-end;
-  max-width: 82%;
+  max-width: 88%;
   font-size: 13px;
-  line-height: 1.4;
+  line-height: 1.45;
   color: #e8ecf7;
   background: rgba(255, 255, 255, 0.1);
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.15);
   padding: 7px 12px;
   border-radius: 14px 14px 4px 14px;
 }
 
 .koi-bubble {
-  position: relative;
   background: var(--bg-card);
   border: 1px solid rgba(240, 184, 90, 0.35);
   border-radius: 16px;
   padding: 12px 14px;
-  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
 }
 
 .koi-name-tag {
@@ -204,18 +186,72 @@ body {
   margin: 0;
   font-size: 14.5px;
   line-height: 1.6;
-  max-height: 110px;
-  overflow-y: auto;
 }
 
-/* クイックチップ */
+/* 主役：押して話しかける行 */
+.voice-cta-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 14px 10px;
+}
+
+.voice-cta-btn {
+  flex: 1 1 auto;
+  min-height: 48px;
+  padding: 0 16px;
+  border-radius: 999px;
+  border: 1px solid rgba(240, 184, 90, 0.7);
+  background: linear-gradient(135deg, #e04636 0%, #b32c20 100%);
+  color: #fff;
+  font-size: 15px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 6px 20px rgba(224, 70, 54, 0.35);
+  white-space: nowrap;
+}
+
+.voice-cta-btn.is-listening {
+  background: #d97706;
+  border-color: #fde68a;
+  animation: pulse 1.2s infinite;
+}
+
+.speak-toggle {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 48px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid var(--line);
+  color: var(--text);
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.speak-toggle input {
+  margin: 0;
+}
+
+.speak-toggle:has(input:not(:checked)) {
+  opacity: 0.5;
+}
+
+@keyframes pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.65); }
+  50% { box-shadow: 0 0 0 10px rgba(245, 158, 11, 0); }
+}
+
 .quick-chips {
   display: flex;
   gap: 6px;
-  padding: 4px 14px 8px;
+  padding: 0 14px 10px;
   overflow-x: auto;
   scrollbar-width: none;
-  z-index: 3;
 }
 
 .quick-chips::-webkit-scrollbar {
@@ -231,103 +267,37 @@ body {
   border-radius: 999px;
   padding: 6px 12px;
   cursor: pointer;
+  white-space: nowrap;
 }
 
-.chip:active {
-  background: var(--accent-soft);
-  border-color: var(--accent);
-}
-
-/* 入力ドック */
 .input-dock {
   display: flex;
-  flex-wrap: nowrap;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 10px calc(10px + env(safe-area-inset-bottom));
-  background: rgba(9, 12, 19, 0.92);
+  gap: 8px;
+  padding: 10px 14px calc(12px + env(safe-area-inset-bottom));
+  background: rgba(9, 12, 19, 0.94);
   border-top: 1px solid var(--line);
-  z-index: 4;
-}
-
-.speak-toggle {
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 34px;
-  height: 36px;
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid var(--line);
-  cursor: pointer;
-  font-size: 14px;
-}
-
-.speak-toggle input {
-  display: none;
-}
-
-.speak-toggle:has(input:not(:checked)) {
-  opacity: 0.45;
 }
 
 #chatInput {
   flex: 1 1 auto;
   min-width: 0;
-  height: 38px;
+  height: 40px;
   border-radius: 999px;
   border: 1px solid var(--line);
   background: rgba(255, 255, 255, 0.07);
   color: var(--text);
-  padding: 0 12px;
+  padding: 0 14px;
   font-size: 14px;
   outline: none;
 }
 
-#chatInput:focus {
-  border-color: var(--gold);
-}
-
-.mic-btn {
-  flex: 0 0 auto;
-  width: 38px;
-  height: 38px;
-  border-radius: 50%;
-  border: 1px solid rgba(240, 184, 90, 0.55);
-  background: rgba(240, 184, 90, 0.16);
-  color: var(--text);
-  cursor: pointer;
-  font-size: 15px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  white-space: nowrap;
-}
-
-.mic-btn--labeled {
-  width: auto;
-  padding: 0 11px;
-  border-radius: 999px;
-  gap: 4px;
-  font-size: 13px;
-  font-weight: 700;
-}
-
-.mic-btn.is-listening {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: #fff;
-  animation: pulse 1.2s infinite;
-}
-
 .send-btn {
   flex: 0 0 auto;
-  height: 38px;
-  padding: 0 13px;
+  height: 40px;
+  padding: 0 16px;
   border-radius: 999px;
   border: none;
-  background: var(--accent);
+  background: rgba(255, 255, 255, 0.16);
   color: #fff;
   font-weight: 700;
   font-size: 13px;
@@ -335,21 +305,14 @@ body {
   white-space: nowrap;
 }
 
-@keyframes pulse {
-  0%, 100% { box-shadow: 0 0 0 0 rgba(224, 70, 54, 0.6); }
-  50% { box-shadow: 0 0 0 8px rgba(224, 70, 54, 0); }
-}
-
-/* 右側スポットパネル（PC） */
 .spots-panel {
   display: flex;
   flex-direction: column;
-  min-height: 0;
   border-radius: 20px;
   border: 1px solid var(--line);
   background: var(--bg-glass);
   padding: 12px;
-  overflow: hidden;
+  max-height: calc(100dvh - 88px);
 }
 
 .spots-panel-header {
@@ -425,12 +388,10 @@ body {
   display: none;
 }
 
-/* ===== スマホ向け（AIキャラと対面会話フルスクリーン） ===== */
 @media (max-width: 820px) {
   .main-layout {
     display: flex;
     padding: 0;
-    gap: 0;
   }
 
   .talk-stage {
@@ -440,8 +401,8 @@ body {
   }
 
   #koiCanvas {
-    width: min(86vw, 320px);
-    height: min(86vw, 320px);
+    width: min(72vw, 250px);
+    height: min(72vw, 250px);
   }
 
   .spots-toggle-btn {
@@ -454,6 +415,7 @@ body {
     right: 0;
     bottom: 0;
     height: 70dvh;
+    max-height: none;
     border-radius: 22px 22px 0 0;
     background: rgba(14, 18, 29, 0.98);
     transform: translateY(105%);
@@ -485,16 +447,6 @@ body {
   }
 
   .status-badge {
-    max-width: 100px;
-  }
-
-  .mic-btn--labeled span {
-    display: none;
-  }
-
-  .mic-btn--labeled {
-    width: 38px;
-    padding: 0;
-    border-radius: 50%;
+    max-width: 96px;
   }
 }

@@ -8,7 +8,6 @@
 </head>
 <body>
   <div class="app-shell">
-    <!-- ヘッダー -->
     <header class="app-header">
       <div class="brand">
         <span class="brand-dot"></span>
@@ -21,53 +20,51 @@
       </div>
     </header>
 
-    <!-- メイン領域 -->
     <main class="main-layout">
-      <!-- キャラと対話ステージ -->
       <section class="talk-stage">
         <div class="koi-stage-bg">
           <canvas id="koiCanvas" width="380" height="380"></canvas>
           <div class="koi-aura"></div>
         </div>
 
-        <!-- 対話オーバーレイ -->
         <div class="dialogue-overlay">
-          <div id="userBubble" class="user-bubble">何か周辺のことを聞いてみるのじゃ</div>
+          <div id="userBubble" class="user-bubble">「近くの駅は？」「近くのハンバーガー屋は？」など話しかけてみよ</div>
           <div class="koi-bubble">
             <div class="koi-name-tag">長老・錦鯉</div>
-            <p id="koiReply">うむ、よく来たな。近くの駅でも飯処でも、何でも尋ねるがよいぞ。</p>
+            <p id="koiReply">うむ、よく来たな。下のボタンを押して話しかけるか、文字で尋ねるがよいぞ。</p>
           </div>
         </div>
 
-        <!-- クイックチップ -->
+        <!-- 押しやすい主役ボタン：押して話しかける -->
+        <div class="voice-cta-row">
+          <button id="micBtn" class="voice-cta-btn" type="button" aria-label="ボタンを押して話しかける">
+            🎙️ 押して話しかける
+          </button>
+          <label class="speak-toggle" title="音声読み上げ">
+            <input id="autoSpeakToggle" type="checkbox" checked />
+            <span>🔊 読み上げ</span>
+          </label>
+        </div>
+
         <div class="quick-chips" aria-label="よく使う質問">
-          <button class="chip" type="button" data-prompt="近くの駅を教えて">🚉 近くの駅</button>
+          <button class="chip" type="button" data-prompt="近くの駅は？">🚉 近くの駅</button>
+          <button class="chip" type="button" data-prompt="近くのハンバーガー屋は？">🍔 ハンバーガー屋</button>
           <button class="chip" type="button" data-prompt="近くのバス停は？">🚌 バス停</button>
           <button class="chip" type="button" data-prompt="近くで食べられるお店は？">🍽️ 飲食</button>
           <button class="chip" type="button" data-prompt="近くの買い物できるお店は？">🛍️ 買い物</button>
-          <button class="chip" type="button" data-prompt="近くのコンビニや薬局など施設は？">🏪 施設</button>
         </div>
 
-        <!-- 下部入力ドック -->
         <div class="input-dock">
-          <label class="speak-toggle" title="音声読み上げ">
-            <input id="autoSpeakToggle" type="checkbox" checked />
-            <span>🔊</span>
-          </label>
           <input
             id="chatInput"
             type="text"
-            placeholder="長老に話しかける…"
+            placeholder="例：近くの駅は？ / 近くのハンバーガー屋は？"
             autocomplete="off"
           />
-          <button id="micBtn" class="mic-btn mic-btn--labeled" type="button" aria-label="マイクで話す">
-            🎙️ <span>話す</span>
-          </button>
           <button id="sendBtn" class="send-btn" type="button" aria-label="送信">送信</button>
         </div>
       </section>
 
-      <!-- 周辺スポットパネル（PCは常時右表示、スマホはドロワー） -->
       <aside id="spotsPanel" class="spots-panel" aria-label="周辺スポット一覧">
         <div class="spots-panel-header">
           <h2>周辺のスポット</h2>
@@ -90,7 +87,6 @@
     </main>
   </div>
 
-  <!-- スマホ時の背景オーバーレイ -->
   <div id="spotsBackdrop" class="spots-backdrop"></div>
 
   <script src="./js/state.js"></script>
