@@ -1,10 +1,19 @@
 (function () {
   const state = window.KoiState;
-  const sprite = new window.KoiSprite("koiCanvas", { sheetSrc: "./assets/KoiAI.png" });
+  const $ = (id) => document.getElementById(id);
+
+  const sprite = new window.KoiSprite("koiCanvas", {
+    sheetSrc: "./assets/KoiAI.png",
+    onStatus: (msg) => {
+      const badge = $("statusBadge");
+      if (badge && msg.includes("失敗")) {
+        badge.textContent = msg;
+      }
+    },
+  });
+
   let recognition = null;
   let excitedTimer = null;
-
-  const $ = (id) => document.getElementById(id);
 
   function escapeHtml(str) {
     return String(str ?? "")
@@ -21,9 +30,28 @@
     }
   }
 
+  function setMicListening(listening) {
+    const micBtn = $("micBtn");
+    if (!micBtn) return;
+    state.isListening = listening;
+    micBtn.textContent = listening ? "■" : "🎙️";
+    micBtn.classList.toggle("is-listening", listening);
+  }
+
+  function closeSpotsDrawer() {
+    $("spotsPanel")?.classList.remove("is-open");
+    $("spotsBackdrop")?.classList.remove("is-open");
+  }
+
+  function openSpotsDrawer() {
+    $("spotsPanel")?.classList.add("is-open");
+    $("spotsBackdrop")?.classList.add("is-open");
+  }
+
   function renderSpots() {
     const list = $("spotsList");
     if (!list) return;
+
     const items =
       state.activeCategory === "all"
         ? state.spots
@@ -35,7 +63,7 @@
     }
 
     list.innerHTML = items
-      .slice(0, 20)
+      .slice(0, 25)
       .map(
         (s) => `
         <li class="spot-item">
@@ -84,26 +112,27 @@
 
   async function refreshLocationAndSpots() {
     clearExcitedTimer();
-    $("statusBadge").textContent = "現在地を取得中…";
+    const badge = $("statusBadge");
+    if (badge) badge.textContent = "現在地を取得中…";
     sprite.setMode("thinking");
 
     const coords = await window.KoiApi.getCurrentCoords();
     if (!coords) {
-      $("statusBadge").textContent = "位置情報なし（許可を確認）";
+      if (badge) badge.textContent = "位置情報なし（許可を確認）";
       sprite.setMode("idle");
       return;
     }
 
     state.coords = coords;
-    $("statusBadge").textContent = "周辺スポット検索中…";
+    if (badge) badge.textContent = "周辺スポット検索中…";
 
     try {
       state.spots = await window.KoiApi.fetchNearbySpots(coords);
       renderSpots();
-      $("statusBadge").textContent = `取得完了（${state.spots.length}件）`;
+      if (badge) badge.textContent = `取得完了（${state.spots.length}件）`;
     } catch (err) {
       console.warn("places fetch failed:", err);
-      $("statusBadge").textContent = "周辺データ取得失敗（チャットは利用可）";
+      if (badge) badge.textContent = "周辺データ取得失敗（チャットは利用可）";
     } finally {
       if (!state.isSpeaking) {
         sprite.setMode("idle");
@@ -116,8 +145,9 @@
     if (!trimmed) return;
 
     clearExcitedTimer();
-    $("userBubble").textContent = trimmed;
-    $("statusBadge").textContent = "長老が調査中…";
+    const badge = $("statusBadge");
+    if ($("userBubble")) $("userBubble").textContent = trimmed;
+    if (badge) badge.textContent = "長老が調査中…";
     sprite.setMode("thinking");
 
     try {
@@ -128,13 +158,15 @@
       }
 
       const reply = data.reply || "うむ、応答が空じゃった。";
-      $("koiReply").textContent = reply;
+      if ($("koiReply")) $("koiReply").textContent = reply;
       state.history.push(
         { role: "user", text: trimmed },
         { role: "model", text: reply }
       );
-      $("statusBadge").textContent =
-        data.source === "gemini" ? "Gemini応答" : "周辺データ案内（AQキー401フォールバック）";
+      if (badge) {
+        badge.textContent =
+          data.source === "gemini" ? "Gemini応答" : "周辺データ案内（フォールバック）";
+      }
 
       const hasSpots = Array.isArray(data.spots) && data.spots.length > 0;
       sprite.setMode(hasSpots ? "excited" : "speaking");
@@ -146,8 +178,10 @@
         }, 1800);
       }
     } catch (err) {
-      $("koiReply").textContent = `すまぬ、通信に失敗したぞ: ${err.message}`;
-      $("statusBadge").textContent = "エラー";
+      if ($("koiReply")) {
+        $("koiReply").textContent = `すまぬ、通信に失敗したぞ: ${err.message}`;
+      }
+      if (badge) badge.textContent = "エラー";
       sprite.setMode("idle");
     }
   }
@@ -163,43 +197,59 @@
       const text = e.results?.[0]?.[0]?.transcript || "";
       if (text) askKoi(text);
     };
-    recognition.onend = () => {
-      state.isListening = false;
-      $("micBtn").textContent = "マイクで話す";
+    recognition.onerror = () => {
+      setMicListening(false);
       if (!state.isSpeaking) sprite.setMode("idle");
     };
+    recognition.onend = () => {
+      setMicListening(false);
+      if (!state.isSpeaking) sprite.setMode("idle");
+    };
+  }
+
+  function submitInput() {
+    const input = $("chatInput");
+    if (!input) return;
+    const text = input.value;
+    input.value = "";
+    askKoi(text);
   }
 
   document.addEventListener("DOMContentLoaded", async () => {
     initVoice();
 
     $("gpsBtn")?.addEventListener("click", refreshLocationAndSpots);
-    $("sendBtn")?.addEventListener("click", () => {
-      const input = $("chatInput");
-      if (!input) return;
-      askKoi(input.value);
-      input.value = "";
-    });
+    $("toggleSpotsBtn")?.addEventListener("click", openSpotsDrawer);
+    $("closeSpotsBtn")?.addEventListener("click", closeSpotsDrawer);
+    $("spotsBackdrop")?.addEventListener("click", closeSpotsDrawer);
+
+    $("sendBtn")?.addEventListener("click", submitInput);
     $("chatInput")?.addEventListener("keydown", (e) => {
       if (e.key === "Enter" && !e.isComposing) {
         e.preventDefault();
-        const input = $("chatInput");
-        if (!input) return;
-        askKoi(input.value);
-        input.value = "";
+        submitInput();
       }
     });
+
     $("micBtn")?.addEventListener("click", () => {
-      if (!recognition) return alert("このブラウザは音声認識非対応です");
+      if (!recognition) {
+        alert("このブラウザは音声認識非対応です");
+        return;
+      }
       if (state.isListening) {
         recognition.stop();
       } else {
-        state.isListening = true;
-        $("micBtn").textContent = "聞き取り中…";
+        setMicListening(true);
         sprite.setMode("thinking");
-        recognition.start();
+        try {
+          recognition.start();
+        } catch {
+          setMicListening(false);
+          sprite.setMode("idle");
+        }
       }
     });
+
     $("autoSpeakToggle")?.addEventListener("change", (e) => {
       state.autoSpeak = Boolean(e.target.checked);
       if (!state.autoSpeak && "speechSynthesis" in window) {
@@ -212,6 +262,7 @@
     document.querySelectorAll(".chip").forEach((btn) => {
       btn.addEventListener("click", () => askKoi(btn.dataset.prompt || ""));
     });
+
     document.querySelectorAll(".filter-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
         document.querySelectorAll(".filter-btn").forEach((b) => b.classList.remove("is-active"));
