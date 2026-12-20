@@ -3,6 +3,7 @@
   const $ = (id) => document.getElementById(id);
 
   const MAX_SPOKEN_SPOTS = 2;
+  const MAX_PANEL_SPOTS = 25;
 
   const sprite = new window.KoiSprite("koiCanvas", {
     sheetSrc: "./assets/KoiAI.png",
@@ -102,7 +103,7 @@
       return [];
     }
     if (keywords.length === 0) {
-      return spots.slice(0, MAX_SPOKEN_SPOTS);
+      return spots;
     }
 
     const matched = [];
@@ -115,8 +116,7 @@
         others.push(spot);
       }
     }
-    const ordered = matched.length > 0 ? [...matched, ...others] : spots;
-    return ordered.slice(0, MAX_SPOKEN_SPOTS);
+    return matched.length > 0 ? [...matched, ...others] : spots;
   }
 
   function detectRequestedCategories(message) {
@@ -175,7 +175,7 @@
       state.activeCategory === "all"
         ? state.spots
         : state.spots.filter((s) => s.category === state.activeCategory)
-    ).slice(0, MAX_SPOKEN_SPOTS);
+    ).slice(0, MAX_PANEL_SPOTS);
 
     if (items.length === 0) {
       list.innerHTML = `<li class="spot-item"><span class="spot-meta">まだ検索されていません（話しかけるか📍で取得）</span></li>`;
@@ -193,7 +193,6 @@
       .join("");
   }
 
-  // 音声読み上げ用：「120m」「km」を誤読（「えん」等）されない単位に置換
   function formatSpeechText(text) {
     return String(text || "")
       .replace(/[・[\]]/g, " ")
@@ -279,8 +278,7 @@
 
     if (badge) badge.textContent = "周辺スポット検索中…";
     try {
-      const fetched = await window.KoiApi.fetchNearbySpots(coords);
-      state.spots = fetched.slice(0, MAX_SPOKEN_SPOTS);
+      state.spots = await window.KoiApi.fetchNearbySpots(coords);
       renderSpots();
       if (badge) badge.textContent = `取得完了（${state.spots.length}件）`;
     } catch (err) {
@@ -302,7 +300,7 @@
 
     const categories = detectRequestedCategories(trimmed);
     let coords = state.coords || null;
-    let spots =
+    let panelSpots =
       categories.length > 0
         ? prioritizeSpotsByMessage(
             state.spots.filter((s) => categories.includes(s.category)),
@@ -310,7 +308,7 @@
           )
         : [];
 
-    const needsReacquire = categories.length > 0 && (!coords || spots.length === 0);
+    const needsReacquire = categories.length > 0 && (!coords || panelSpots.length === 0);
 
     if (needsReacquire) {
       const notice = "うむ、話しかけると今調べておるぞ。GPSを確かめておるゆえ、しばし待て。";
@@ -322,12 +320,12 @@
       if (coords) {
         try {
           const fetched = await window.KoiApi.fetchNearbySpots(coords, categories);
-          spots = prioritizeSpotsByMessage(
+          panelSpots = prioritizeSpotsByMessage(
             fetched.filter((s) => categories.includes(s.category)),
             trimmed
           );
-          if (spots.length > 0) {
-            state.spots = spots;
+          if (panelSpots.length > 0) {
+            state.spots = panelSpots;
             renderSpots();
           }
         } catch (err) {
@@ -338,20 +336,24 @@
       badge.textContent = "長老が考え中…";
     }
 
+    const speakSpots = panelSpots.slice(0, MAX_SPOKEN_SPOTS);
+
     try {
       const data = await window.KoiApi.sendKoiChat(trimmed, {
         coords,
-        spots,
+        spots: speakSpots,
         categories,
       });
 
-      const rawReplySpots =
-        Array.isArray(data.spots) && data.spots.length > 0 ? data.spots : spots;
-      const replySpots = prioritizeSpotsByMessage(rawReplySpots, trimmed);
-      if (replySpots.length > 0) {
-        state.spots = replySpots;
+      if (Array.isArray(data.spots) && data.spots.length > 0) {
+        state.spots = data.spots;
         renderSpots();
       }
+
+      const replySpoken =
+        Array.isArray(data.spokenSpots) && data.spokenSpots.length > 0
+          ? data.spokenSpots
+          : speakSpots;
 
       const reply = data.reply || "うむ、応答が空じゃった。";
       if ($("koiReply")) $("koiReply").textContent = reply;
@@ -364,7 +366,7 @@
           data.source === "gemini" ? "Gemini応答" : "周辺データ案内（フォールバック）";
       }
 
-      sprite.setMode(replySpots.length > 0 ? "excited" : "speaking");
+      sprite.setMode(replySpoken.length > 0 ? "excited" : "speaking");
       speak(reply, { cancelPrevious: true });
 
       if (!state.autoSpeak || !("speechSynthesis" in window)) {
