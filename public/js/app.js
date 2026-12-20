@@ -15,6 +15,8 @@
   let recognition = null;
   let excitedTimer = null;
   let audioUnlocked = false;
+  let cachedCoords = null;
+  let cachedCoordsAt = 0;
 
   function escapeHtml(str) {
     return String(str ?? "")
@@ -67,6 +69,84 @@
     $("spotsBackdrop")?.classList.add("is-open");
   }
 
+  function detectRequestedCategories(message) {
+    const m = String(message || "").toLowerCase();
+    const cats = new Set();
+
+    if (m.includes("駅") || m.includes("電車") || m.includes("地下鉄") || m.includes("station")) {
+      cats.add("station");
+    }
+    if (m.includes("バス") || m.includes("bus")) {
+      cats.add("bus");
+    }
+    if (
+      m.includes("ハンバーガー") ||
+      m.includes("バーガー") ||
+      m.includes("burger") ||
+      m.includes("焼肉") ||
+      m.includes("飯") ||
+      m.includes("食べ") ||
+      m.includes("カフェ") ||
+      m.includes("飲食") ||
+      m.includes("ランチ") ||
+      m.includes("ラーメン")
+    ) {
+      cats.add("food");
+    }
+    if (
+      m.includes("服") ||
+      m.includes("買") ||
+      m.includes("ショップ") ||
+      m.includes("shop") ||
+      m.includes("衣類")
+    ) {
+      cats.add("shop");
+    }
+    if (
+      m.includes("コンビニ") ||
+      m.includes("薬局") ||
+      m.includes("銀行") ||
+      m.includes("施設")
+    ) {
+      cats.add("facility");
+    }
+
+    return Array.from(cats);
+  }
+
+  function getFastCoords(forceHighAccuracy = false) {
+    if (!forceHighAccuracy && cachedCoords && Date.now() - cachedCoordsAt < 120000) {
+      return Promise.resolve(cachedCoords);
+    }
+
+    if (!("geolocation" in navigator)) {
+      return Promise.resolve(state.coords || null);
+    }
+
+    return new Promise((resolve) => {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          const next = {
+            lat: pos.coords.latitude,
+            lon: pos.coords.longitude,
+          };
+          cachedCoords = next;
+          cachedCoordsAt = Date.now();
+          state.coords = next;
+          resolve(next);
+        },
+        () => {
+          resolve(cachedCoords || state.coords || null);
+        },
+        {
+          enableHighAccuracy: forceHighAccuracy,
+          timeout: forceHighAccuracy ? 8000 : 3500,
+          maximumAge: forceHighAccuracy ? 0 : 120000,
+        }
+      );
+    });
+  }
+
   function renderSpots() {
     const list = $("spotsList");
     if (!list) return;
@@ -77,7 +157,7 @@
         : state.spots.filter((s) => s.category === state.activeCategory);
 
     if (items.length === 0) {
-      list.innerHTML = `<li class="spot-item"><span class="spot-meta">該当スポットが見つかりませんでした</span></li>`;
+      list.innerHTML = `<li class="spot-item"><span class="spot-meta">まだ検索されていません（話しかけるか📍で取得）</span></li>`;
       return;
     }
 
@@ -95,9 +175,7 @@
 
   function speak(text) {
     if (!state.autoSpeak || !("speechSynthesis" in window)) {
-      if (!state.isSpeaking) {
-        sprite.setMode("idle");
-      }
+      if (!state.isSpeaking) sprite.setMode("idle");
       return;
     }
 
@@ -129,33 +207,30 @@
     }
   }
 
-  async function refreshLocationAndSpots() {
+  // 📍ボタン押下時のみ現在地＋全カテゴリを取得
+  async function refreshLocationAndSpotsManual() {
     clearExcitedTimer();
     const badge = $("statusBadge");
-    if (badge) badge.textContent = "現在地を取得中…";
+    if (badge) badge.textContent = "現在地を更新中…";
     sprite.setMode("thinking");
 
-    const coords = await window.KoiApi.getCurrentCoords();
+    const coords = await getFastCoords(true);
     if (!coords) {
       if (badge) badge.textContent = "位置情報なし（許可を確認）";
       sprite.setMode("idle");
       return;
     }
 
-    state.coords = coords;
     if (badge) badge.textContent = "周辺スポット検索中…";
-
     try {
       state.spots = await window.KoiApi.fetchNearbySpots(coords);
       renderSpots();
       if (badge) badge.textContent = `取得完了（${state.spots.length}件）`;
     } catch (err) {
       console.warn("places fetch failed:", err);
-      if (badge) badge.textContent = "周辺データ取得失敗（会話はOK）";
+      if (badge) badge.textContent = "周辺データ取得失敗";
     } finally {
-      if (!state.isSpeaking) {
-        sprite.setMode("idle");
-      }
+      if (!state.isSpeaking) sprite.setMode("idle");
     }
   }
 
@@ -166,13 +241,41 @@
     clearExcitedTimer();
     const badge = $("statusBadge");
     if ($("userBubble")) $("userBubble").textContent = trimmed;
-    if (badge) badge.textContent = "長老が考え中…";
     sprite.setMode("thinking");
 
+    const categories = detectRequestedCategories(trimmed);
+    let coords = null;
+    let spots = [];
+
+    if (categories.length > 0) {
+      if (badge) badge.textContent = "位置確認中…";
+      coords = await getFastCoords(false);
+
+      if (coords) {
+        if (badge) badge.textContent = "指定カテゴリを検索中…";
+        try {
+          const allOrFiltered = await window.KoiApi.fetchNearbySpots(coords, categories);
+          spots = allOrFiltered.filter((s) => categories.includes(s.category));
+          state.spots = spots;
+          renderSpots();
+        } catch (err) {
+          console.warn("targeted places fetch failed:", err);
+        }
+      }
+    } else if (badge) {
+      badge.textContent = "長老が考え中…";
+    }
+
     try {
-      const data = await window.KoiApi.sendKoiChat(trimmed);
-      if (Array.isArray(data.spots) && data.spots.length > 0) {
-        state.spots = data.spots;
+      const data = await window.KoiApi.sendKoiChat(trimmed, {
+        coords,
+        spots,
+        categories,
+      });
+
+      const replySpots = Array.isArray(data.spots) && data.spots.length > 0 ? data.spots : spots;
+      if (replySpots.length > 0) {
+        state.spots = replySpots;
         renderSpots();
       }
 
@@ -187,8 +290,7 @@
           data.source === "gemini" ? "Gemini応答" : "周辺データ案内（フォールバック）";
       }
 
-      const hasSpots = Array.isArray(data.spots) && data.spots.length > 0;
-      sprite.setMode(hasSpots ? "excited" : "speaking");
+      sprite.setMode(replySpots.length > 0 ? "excited" : "speaking");
       speak(reply);
 
       if (!state.autoSpeak || !("speechSynthesis" in window)) {
@@ -225,9 +327,7 @@
     recognition.onresult = (e) => {
       const text = e.results?.[0]?.[0]?.transcript || "";
       setMicListening(false);
-      if (text) {
-        askKoi(text);
-      }
+      if (text) askKoi(text);
     };
 
     recognition.onerror = (e) => {
@@ -254,8 +354,7 @@
     unlockSpeech();
 
     if (!recognition) {
-      const input = $("chatInput");
-      input?.focus();
+      $("chatInput")?.focus();
       alert("このブラウザは音声認識非対応です。下の入力欄から質問してください。");
       return;
     }
@@ -291,10 +390,14 @@
     askKoi(text);
   }
 
-  document.addEventListener("DOMContentLoaded", async () => {
+  document.addEventListener("DOMContentLoaded", () => {
     initVoice();
 
-    $("gpsBtn")?.addEventListener("click", refreshLocationAndSpots);
+    const badge = $("statusBadge");
+    if (badge) badge.textContent = "待機中（話しかけると検索）";
+    renderSpots();
+
+    $("gpsBtn")?.addEventListener("click", refreshLocationAndSpotsManual);
     $("toggleSpotsBtn")?.addEventListener("click", openSpotsDrawer);
     $("closeSpotsBtn")?.addEventListener("click", closeSpotsDrawer);
     $("spotsBackdrop")?.addEventListener("click", closeSpotsDrawer);
@@ -333,7 +436,5 @@
         renderSpots();
       });
     });
-
-    await refreshLocationAndSpots();
   });
 })();
