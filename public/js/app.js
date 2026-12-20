@@ -31,7 +31,6 @@
     }
   }
 
-  // スマホ（iOS Safari等）で返答の音声読み上げを確実に鳴らすためのアンロック
   function unlockSpeech() {
     if (audioUnlocked || !("speechSynthesis" in window)) return;
     try {
@@ -50,7 +49,7 @@
     state.isListening = listening;
 
     if (micBtn) {
-      micBtn.innerHTML = listening ? '■ <span>停止</span>' : '🎙️ <span>話す</span>';
+      micBtn.textContent = listening ? "■ 聞き取り中（押して停止）" : "🎙️ 押して話しかける";
       micBtn.classList.toggle("is-listening", listening);
     }
     if (badge && listening) {
@@ -112,7 +111,7 @@
 
       const utter = new SpeechSynthesisUtterance(cleaned);
       utter.lang = "ja-JP";
-      utter.pitch = 0.85; // 長老らしい低めの声
+      utter.pitch = 0.85;
       utter.rate = 0.98;
       utter.onstart = () => {
         clearExcitedTimer();
@@ -255,11 +254,12 @@
     unlockSpeech();
 
     if (!recognition) {
-      alert("このブラウザは音声認識非対応です。Chrome または Safari で開いてください。");
+      const input = $("chatInput");
+      input?.focus();
+      alert("このブラウザは音声認識非対応です。下の入力欄から質問してください。");
       return;
     }
 
-    // すでに話している途中なら読み上げを止めてすぐ聞き取りへ
     if ("speechSynthesis" in window && state.isSpeaking) {
       window.speechSynthesis.cancel();
       state.isSpeaking = false;
