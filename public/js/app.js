@@ -21,7 +21,6 @@
   let audioUnlocked = false;
   let locateInFlight = null;
 
-  // 読み上げ・質問の重複防止用
   let speechSeq = 0;
   let lastSpokenText = "";
   let lastSpokenAt = 0;
@@ -388,17 +387,48 @@
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
-    const w = canvas.width;
-    const h = canvas.height;
-    ctx.clearRect(0, 0, w, h);
+    const fromLat = Number(fromCoords?.lat);
+    const fromLon = Number(fromCoords?.lon);
+    const toLat = Number(spot?.lat);
+    const toLon = Number(spot?.lon);
+    if (
+      !Number.isFinite(fromLat) ||
+      !Number.isFinite(fromLon) ||
+      !Number.isFinite(toLat) ||
+      !Number.isFinite(toLon)
+    ) {
+      if ($("mapMeta")) $("mapMeta").textContent = "座標データが不正なため地図を描画できません";
+      return;
+    }
 
-    const points =
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const cssW = canvas.clientWidth || 640;
+    const cssH = Math.round(cssW * (420 / 640));
+    canvas.width = Math.round(cssW * dpr);
+    canvas.height = Math.round(cssH * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const bgGrad = ctx.createLinearGradient(0, 0, 0, cssH);
+    bgGrad.addColorStop(0, "#172233");
+    bgGrad.addColorStop(1, "#101826");
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(0, 0, cssW, cssH);
+
+    const rawPoints =
       Array.isArray(routeCoords) && routeCoords.length > 1
         ? routeCoords
         : [
-            [fromCoords.lat, fromCoords.lon],
-            [spot.lat, spot.lon],
+            [fromLat, fromLon],
+            [toLat, toLon],
           ];
+
+    const points = rawPoints
+      .map(([lat, lon]) => [Number(lat), Number(lon)])
+      .filter(([lat, lon]) => Number.isFinite(lat) && Number.isFinite(lon));
+
+    if (points.length === 0) {
+      points.push([fromLat, fromLon], [toLat, toLon]);
+    }
 
     let minLat = Infinity;
     let maxLat = -Infinity;
@@ -410,35 +440,70 @@
       if (lon < minLon) minLon = lon;
       if (lon > maxLon) maxLon = lon;
     }
+    minLat = Math.min(minLat, fromLat, toLat);
+    maxLat = Math.max(maxLat, fromLat, toLat);
+    minLon = Math.min(minLon, fromLon, toLon);
+    maxLon = Math.max(maxLon, fromLon, toLon);
 
-    const pad = 48;
-    const spanLat = Math.max(maxLat - minLat, 0.002);
-    const spanLon = Math.max(maxLon - minLon, 0.002);
+    const pad = 54;
+    const latMargin = Math.max((maxLat - minLat) * 0.35, 0.0025);
+    const lonMargin = Math.max((maxLon - minLon) * 0.35, 0.003);
+    minLat -= latMargin;
+    maxLat += latMargin;
+    minLon -= lonMargin;
+    maxLon += lonMargin;
+
+    const spanLat = Math.max(maxLat - minLat, 0.001);
+    const spanLon = Math.max(maxLon - minLon, 0.001);
 
     const toXY = (lat, lon) => {
-      const x = pad + ((lon - minLon) / spanLon) * (w - pad * 2);
-      const y = h - pad - ((lat - minLat) / spanLat) * (h - pad * 2);
+      const x = pad + ((lon - minLon) / spanLon) * (cssW - pad * 2);
+      const y = cssH - pad - ((lat - minLat) / spanLat) * (cssH - pad * 2);
       return [x, y];
     };
 
-    ctx.strokeStyle = "rgba(255,255,255,0.06)";
-    ctx.lineWidth = 1;
-    for (let x = 0; x <= w; x += 40) {
+    const cols = 6;
+    const rows = 5;
+    const cellW = (cssW - pad * 2) / cols;
+    const cellH = (cssH - pad * 2) / rows;
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const bx = pad + c * cellW + 4;
+        const by = pad + r * cellH + 4;
+        const bw = Math.max(0, cellW - 8);
+        const bh = Math.max(0, cellH - 8);
+        ctx.fillStyle =
+          (r + c) % 2 === 0 ? "rgba(255,255,255,0.045)" : "rgba(255,255,255,0.025)";
+        ctx.fillRect(bx, by, bw, bh);
+      }
+    }
+
+    ctx.strokeStyle = "rgba(148, 163, 184, 0.22)";
+    ctx.lineWidth = 2;
+    for (let c = 0; c <= cols; c++) {
+      const x = pad + c * cellW;
       ctx.beginPath();
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, h);
+      ctx.moveTo(x, pad - 12);
+      ctx.lineTo(x, cssH - pad + 12);
       ctx.stroke();
     }
-    for (let y = 0; y <= h; y += 40) {
+    for (let r = 0; r <= rows; r++) {
+      const y = pad + r * cellH;
       ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(w, y);
+      ctx.moveTo(pad - 12, y);
+      ctx.lineTo(cssW - pad + 12, y);
       ctx.stroke();
     }
 
-    ctx.strokeStyle = "#f0b85a";
-    ctx.lineWidth = 5;
+    ctx.fillStyle = "#cbd5e1";
+    ctx.font = "bold 13px sans-serif";
+    ctx.fillText("N ↑", cssW - 42, 26);
+
+    ctx.save();
     ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.strokeStyle = "rgba(15, 23, 42, 0.9)";
+    ctx.lineWidth = 9;
     ctx.beginPath();
     points.forEach(([lat, lon], idx) => {
       const [x, y] = toXY(lat, lon);
@@ -447,22 +512,46 @@
     });
     ctx.stroke();
 
-    const [sx, sy] = toXY(fromCoords.lat, fromCoords.lon);
+    ctx.strokeStyle = "#f0b85a";
+    ctx.lineWidth = 5;
+    ctx.stroke();
+    ctx.restore();
+
+    const [sx, sy] = toXY(fromLat, fromLon);
+    ctx.fillStyle = "rgba(56, 189, 248, 0.28)";
+    ctx.beginPath();
+    ctx.arc(sx, sy, 16, 0, Math.PI * 2);
+    ctx.fill();
     ctx.fillStyle = "#38bdf8";
     ctx.beginPath();
-    ctx.arc(sx, sy, 9, 0, Math.PI * 2);
+    ctx.arc(sx, sy, 8, 0, Math.PI * 2);
     ctx.fill();
 
-    const [dx, dy] = toXY(spot.lat, spot.lon);
+    const [dx, dy] = toXY(toLat, toLon);
+    ctx.fillStyle = "rgba(224, 70, 54, 0.3)";
+    ctx.beginPath();
+    ctx.arc(dx, dy, 18, 0, Math.PI * 2);
+    ctx.fill();
     ctx.fillStyle = "#e04636";
     ctx.beginPath();
-    ctx.arc(dx, dy, 11, 0, Math.PI * 2);
+    ctx.arc(dx, dy, 10, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.fillStyle = "#f3f5fa";
-    ctx.font = "bold 14px sans-serif";
-    ctx.fillText("現在地", Math.max(8, sx - 20), Math.min(h - 10, sy + 24));
-    ctx.fillText(spot.name, Math.max(8, dx - 28), Math.max(20, dy - 16));
+    ctx.font = "bold 13px sans-serif";
+    const drawBadge = (label, x, y, bg) => {
+      const tw = ctx.measureText(label).width;
+      const bw = tw + 14;
+      const bh = 22;
+      const bx = Math.min(Math.max(6, x - bw / 2), cssW - bw - 6);
+      const by = Math.min(Math.max(6, y), cssH - bh - 6);
+      ctx.fillStyle = bg;
+      ctx.fillRect(bx, by, bw, bh);
+      ctx.fillStyle = "#ffffff";
+      ctx.fillText(label, bx + 7, by + 15);
+    };
+
+    drawBadge("現在地", sx, sy + 16, "rgba(2, 132, 199, 0.92)");
+    drawBadge(spot.name || "目的地", dx, dy - 34, "rgba(185, 28, 28, 0.92)");
   }
 
   async function openGuideMapForMessage(message) {
@@ -503,7 +592,7 @@
     if ($("mapMeta")) {
       $("mapMeta").textContent = `${dest.name}（${dest.categoryLabel}）・約${distanceMeters}m・徒歩約${durationMinutes}分`;
     }
-    drawRouteCanvas(fromCoords, dest, routeCoords);
+    requestAnimationFrame(() => drawRouteCanvas(fromCoords, dest, routeCoords));
 
     const reply = `うむ、${dest.name}までは約${distanceMeters}メートル、徒歩でおよそ${durationMinutes}分じゃ。地図を示したぞ。`;
     if ($("koiReply")) $("koiReply").textContent = reply;
