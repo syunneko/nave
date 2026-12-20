@@ -87,6 +87,7 @@ body {
 }
 
 .icon-btn {
+  flex: 0 0 auto;
   width: 34px;
   height: 34px;
   border-radius: 10px;
@@ -153,6 +154,8 @@ body {
   height: min(76vw, 340px);
   max-height: 100%;
   object-fit: contain;
+  border-radius: 14px;
+  background: radial-gradient(circle at 50% 55%, rgba(217, 56, 41, 0.16), rgba(18, 20, 28, 0.85) 72%);
 }
 
 /* 吹き出し */
@@ -181,7 +184,7 @@ body {
   background: var(--bg-card);
   border: 1px solid rgba(240, 184, 90, 0.35);
   border-radius: 16px;
-  padding: 12px 14px 12px;
+  padding: 12px 14px;
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
 }
 
@@ -238,15 +241,17 @@ body {
 /* 入力ドック */
 .input-dock {
   display: flex;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 6px;
-  padding: 8px 12px calc(10px + env(safe-area-inset-bottom));
+  padding: 8px 10px calc(10px + env(safe-area-inset-bottom));
   background: rgba(9, 12, 19, 0.92);
   border-top: 1px solid var(--line);
   z-index: 4;
 }
 
 .speak-toggle {
+  flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -268,14 +273,14 @@ body {
 }
 
 #chatInput {
-  flex: 1;
+  flex: 1 1 auto;
   min-width: 0;
   height: 38px;
   border-radius: 999px;
   border: 1px solid var(--line);
   background: rgba(255, 255, 255, 0.07);
   color: var(--text);
-  padding: 0 14px;
+  padding: 0 12px;
   font-size: 14px;
   outline: none;
 }
@@ -285,25 +290,41 @@ body {
 }
 
 .mic-btn {
+  flex: 0 0 auto;
   width: 38px;
   height: 38px;
   border-radius: 50%;
-  border: 1px solid var(--line);
-  background: rgba(255, 255, 255, 0.09);
+  border: 1px solid rgba(240, 184, 90, 0.55);
+  background: rgba(240, 184, 90, 0.16);
   color: var(--text);
   cursor: pointer;
-  font-size: 16px;
+  font-size: 15px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+}
+
+.mic-btn--labeled {
+  width: auto;
+  padding: 0 11px;
+  border-radius: 999px;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 700;
 }
 
 .mic-btn.is-listening {
   background: var(--accent);
   border-color: var(--accent);
+  color: #fff;
   animation: pulse 1.2s infinite;
 }
 
 .send-btn {
+  flex: 0 0 auto;
   height: 38px;
-  padding: 0 14px;
+  padding: 0 13px;
   border-radius: 999px;
   border: none;
   background: var(--accent);
@@ -311,6 +332,7 @@ body {
   font-weight: 700;
   font-size: 13px;
   cursor: pointer;
+  white-space: nowrap;
 }
 
 @keyframes pulse {
@@ -463,6 +485,16 @@ body {
   }
 
   .status-badge {
-    max-width: 118px;
+    max-width: 100px;
+  }
+
+  .mic-btn--labeled span {
+    display: none;
+  }
+
+  .mic-btn--labeled {
+    width: 38px;
+    padding: 0;
+    border-radius: 50%;
   }
 }
