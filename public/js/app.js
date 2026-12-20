@@ -17,6 +17,21 @@
   let audioUnlocked = false;
   let locateInFlight = null;
 
+  const FOOD_KEYWORD_GROUPS = [
+    { terms: ["うどん", "udon"], label: "うどん" },
+    { terms: ["そば", "蕎麦", "soba"], label: "そば" },
+    { terms: ["コーヒー", "珈琲", "coffee", "エスプレッソ", "焙煎"], label: "コーヒー" },
+    { terms: ["ハンバーガー", "バーガー", "burger"], label: "ハンバーガー" },
+    { terms: ["ラーメン", "らーめん", "ramen"], label: "ラーメン" },
+    { terms: ["寿司", "すし", "sushi"], label: "寿司" },
+    { terms: ["焼肉", "やきにく", "yakiniku"], label: "焼肉" },
+    { terms: ["カレー", "curry"], label: "カレー" },
+    { terms: ["パン", "ベーカリー", "bakery"], label: "パン" },
+    { terms: ["スイーツ", "ケーキ", "デザート", "甘味"], label: "スイーツ" },
+    { terms: ["居酒屋", "飲み屋", "酒場"], label: "居酒屋" },
+    { terms: ["弁当", "テイクアウト"], label: "弁当" },
+  ];
+
   function escapeHtml(str) {
     return String(str ?? "")
       .replace(/&/g, "&amp;")
@@ -68,6 +83,36 @@
     $("spotsBackdrop")?.classList.add("is-open");
   }
 
+  function detectFoodKeywords(message) {
+    const m = String(message || "").toLowerCase();
+    const matched = [];
+    for (const group of FOOD_KEYWORD_GROUPS) {
+      if (group.terms.some((t) => m.includes(t.toLowerCase()))) {
+        matched.push(...group.terms.map((t) => t.toLowerCase()));
+      }
+    }
+    return matched;
+  }
+
+  function prioritizeSpotsByMessage(spots, message) {
+    const keywords = detectFoodKeywords(message);
+    if (keywords.length === 0 || !Array.isArray(spots) || spots.length === 0) {
+      return spots || [];
+    }
+
+    const matched = [];
+    const others = [];
+    for (const spot of spots) {
+      const nameLower = String(spot.name || "").toLowerCase();
+      if (keywords.some((k) => nameLower.includes(k))) {
+        matched.push(spot);
+      } else {
+        others.push(spot);
+      }
+    }
+    return matched.length > 0 ? [...matched, ...others] : spots;
+  }
+
   function detectRequestedCategories(message) {
     const m = String(message || "").toLowerCase();
     const cats = new Set();
@@ -78,17 +123,20 @@
     if (m.includes("バス") || m.includes("bus")) {
       cats.add("bus");
     }
+
+    const hasFoodKeyword = detectFoodKeywords(m).length > 0;
     if (
-      m.includes("ハンバーガー") ||
-      m.includes("バーガー") ||
-      m.includes("burger") ||
+      hasFoodKeyword ||
       m.includes("焼肉") ||
       m.includes("飯") ||
       m.includes("食べ") ||
       m.includes("カフェ") ||
+      m.includes("喫茶") ||
       m.includes("飲食") ||
       m.includes("ランチ") ||
-      m.includes("ラーメン")
+      m.includes("モーニング") ||
+      m.includes("ごはん") ||
+      m.includes("飲")
     ) {
       cats.add("food");
     }
@@ -239,7 +287,10 @@
     let coords = state.coords || null;
     let spots =
       categories.length > 0
-        ? state.spots.filter((s) => categories.includes(s.category))
+        ? prioritizeSpotsByMessage(
+            state.spots.filter((s) => categories.includes(s.category)),
+            trimmed
+          )
         : [];
 
     const needsReacquire = categories.length > 0 && (!coords || spots.length === 0);
@@ -254,7 +305,10 @@
       if (coords) {
         try {
           const fetched = await window.KoiApi.fetchNearbySpots(coords, categories);
-          spots = fetched.filter((s) => categories.includes(s.category));
+          spots = prioritizeSpotsByMessage(
+            fetched.filter((s) => categories.includes(s.category)),
+            trimmed
+          );
           if (spots.length > 0) {
             state.spots = spots;
             renderSpots();
@@ -274,7 +328,9 @@
         categories,
       });
 
-      const replySpots = Array.isArray(data.spots) && data.spots.length > 0 ? data.spots : spots;
+      const rawReplySpots =
+        Array.isArray(data.spots) && data.spots.length > 0 ? data.spots : spots;
+      const replySpots = prioritizeSpotsByMessage(rawReplySpots, trimmed);
       if (replySpots.length > 0) {
         state.spots = replySpots;
         renderSpots();
