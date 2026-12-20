@@ -2,62 +2,98 @@
 <html lang="ja">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>錦鯉ナビ｜周辺スポット案内</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Koi Navi - 長老錦鯉と話す周辺案内</title>
   <link rel="stylesheet" href="./style.css" />
 </head>
 <body>
-  <main class="app">
-    <header class="header">
-      <h1>錦鯉ナビ</h1>
+  <div class="app-shell">
+    <!-- ヘッダー -->
+    <header class="app-header">
+      <div class="brand">
+        <span class="brand-dot"></span>
+        <h1>Koi Navi</h1>
+      </div>
       <div class="header-actions">
-        <button id="gpsBtn" type="button" class="btn">現在地を更新</button>
-        <label class="toggle">
-          <input id="autoSpeakToggle" type="checkbox" checked />
-          <span>自動読み上げ</span>
-        </label>
+        <span id="statusBadge" class="status-badge">準備中…</span>
+        <button id="gpsBtn" class="icon-btn" type="button" title="現在地を更新">📍</button>
+        <button id="toggleSpotsBtn" class="icon-btn spots-toggle-btn" type="button" title="周辺スポット一覧">🗺️</button>
       </div>
     </header>
 
-    <section class="stage">
-      <canvas id="koiCanvas" width="220" height="220"></canvas>
-      <div class="speech">
-        <div id="userBubble" class="user-bubble">ここに話した言葉が出ます</div>
-        <div id="koiReply" class="koi-reply">うむ、近くの駅・バス停・服屋・焼肉屋を聞くがよい！</div>
-        <div id="statusBadge" class="status-badge">待機中</div>
-      </div>
-    </section>
-
-    <section class="quick-chips">
-      <button type="button" class="chip" data-prompt="近くの駅とバス停を教えて">駅・バス停</button>
-      <button type="button" class="chip" data-prompt="近くの服屋を教えて">服屋</button>
-      <button type="button" class="chip" data-prompt="近くの焼肉屋を教えて">焼肉屋</button>
-    </section>
-
-    <section class="controls">
-      <button id="micBtn" type="button" class="btn btn-primary">マイクで話す</button>
-      <input id="chatInput" type="text" placeholder="例：近くの焼肉屋と服屋を教えて" />
-      <button id="sendBtn" type="button" class="btn">送信</button>
-    </section>
-
-    <section class="spots-section">
-      <div class="spots-header">
-        <h2>周辺スポット</h2>
-        <div class="filters">
-          <button type="button" class="filter-btn is-active" data-cat="all">すべて</button>
-          <button type="button" class="filter-btn" data-cat="station">駅</button>
-          <button type="button" class="filter-btn" data-cat="bus_stop">バス停</button>
-          <button type="button" class="filter-btn" data-cat="clothes">服屋</button>
-          <button type="button" class="filter-btn" data-cat="yakiniku">焼肉屋</button>
+    <!-- メイン領域 -->
+    <main class="main-layout">
+      <!-- キャラと対話ステージ -->
+      <section class="talk-stage">
+        <div class="koi-stage-bg">
+          <canvas id="koiCanvas" width="380" height="380"></canvas>
+          <div class="koi-aura"></div>
         </div>
-      </div>
-      <ul id="spotsList" class="spots-list"></ul>
-    </section>
-  </main>
+
+        <!-- 対話オーバーレイ -->
+        <div class="dialogue-overlay">
+          <div id="userBubble" class="user-bubble">何か周辺のことを聞いてみるのじゃ</div>
+          <div class="koi-bubble">
+            <div class="koi-name-tag">長老・錦鯉</div>
+            <p id="koiReply">うむ、よく来たな。近くの駅でも飯処でも、何でも尋ねるがよいぞ。</p>
+          </div>
+        </div>
+
+        <!-- クイックチップ -->
+        <div class="quick-chips" aria-label="よく使う質問">
+          <button class="chip" type="button" data-prompt="近くの駅を教えて">🚉 近くの駅</button>
+          <button class="chip" type="button" data-prompt="近くのバス停は？">🚌 バス停</button>
+          <button class="chip" type="button" data-prompt="近くで食べられるお店は？">🍽️ 飲食</button>
+          <button class="chip" type="button" data-prompt="近くの買い物できるお店は？">🛍️ 買い物</button>
+          <button class="chip" type="button" data-prompt="近くのコンビニや薬局など施設は？">🏪 施設</button>
+        </div>
+
+        <!-- 下部入力ドック -->
+        <div class="input-dock">
+          <label class="speak-toggle" title="音声読み上げ">
+            <input id="autoSpeakToggle" type="checkbox" checked />
+            <span>🔊</span>
+          </label>
+          <input
+            id="chatInput"
+            type="text"
+            placeholder="長老に話しかける…"
+            autocomplete="off"
+          />
+          <button id="micBtn" class="mic-btn" type="button" aria-label="マイクで話す">🎙️</button>
+          <button id="sendBtn" class="send-btn" type="button" aria-label="送信">送信</button>
+        </div>
+      </section>
+
+      <!-- 周辺スポットパネル（PCは常時右表示、スマホはドロワー） -->
+      <aside id="spotsPanel" class="spots-panel" aria-label="周辺スポット一覧">
+        <div class="spots-panel-header">
+          <h2>周辺のスポット</h2>
+          <button id="closeSpotsBtn" class="close-spots-btn" type="button">閉じる</button>
+        </div>
+
+        <div class="filter-bar">
+          <button class="filter-btn is-active" type="button" data-cat="all">すべて</button>
+          <button class="filter-btn" type="button" data-cat="station">駅</button>
+          <button class="filter-btn" type="button" data-cat="bus">バス停</button>
+          <button class="filter-btn" type="button" data-cat="food">飲食</button>
+          <button class="filter-btn" type="button" data-cat="shop">買い物</button>
+          <button class="filter-btn" type="button" data-cat="facility">施設</button>
+        </div>
+
+        <ul id="spotsList" class="spots-list">
+          <li class="spot-item"><span class="spot-meta">位置情報を取得しています…</span></li>
+        </ul>
+      </aside>
+    </main>
+  </div>
+
+  <!-- スマホ時の背景オーバーレイ -->
+  <div id="spotsBackdrop" class="spots-backdrop"></div>
 
   <script src="./js/state.js"></script>
-  <script src="./js/sprite.js"></script>
   <script src="./js/route.js"></script>
+  <script src="./js/sprite.js"></script>
   <script src="./js/app.js"></script>
 </body>
 </html>
