@@ -3,32 +3,20 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-const fs_1 = __importDefault(require("fs"));
-const path_1 = __importDefault(require("path"));
 const express_1 = __importDefault(require("express"));
-const envPath = path_1.default.join(process.cwd(), ".env");
-if (fs_1.default.existsSync(envPath) && typeof process.loadEnvFile === "function") {
-    process.loadEnvFile(envPath);
-}
+const path_1 = __importDefault(require("path"));
 const app = (0, express_1.default)();
 const PORT = Number(process.env.PORT) || 3000;
-const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-2.5-flash";
-const GEMINI_ENDPOINT = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`;
-app.use(express_1.default.json({ limit: "2mb" }));
+const GEMINI_API_KEY = (process.env.GEMINI_API_KEY || "").trim();
+const GEMINI_MODEL = (process.env.GEMINI_MODEL || "gemini-2.5-flash").trim();
+const OVERPASS_ENDPOINTS = [
+    "https://overpass-api.de/api/interpreter",
+    "https://overpass.kumi.systems/api/interpreter",
+    "https://overpass.private.coffee/api/interpreter",
+];
+const placesCache = new Map();
+app.use(express_1.default.json({ limit: "1mb" }));
 app.use(express_1.default.static(path_1.default.join(process.cwd(), "public")));
-function normalizeApiKey(raw) {
-    return String(raw ?? "")
-        .trim()
-        .replace(/^["']+|["']+$/g, "")
-        .trim();
-}
-function getGeminiApiKey() {
-    const key = normalizeApiKey(process.env.GEMINI_API_KEY);
-    if (!key) {
-        throw new Error("GEMINI_API_KEY is not set");
-    }
-    return key;
-}
 function calcDistanceMeters(lat1, lon1, lat2, lon2) {
     const R = 6371000;
     const toRad = (deg) => (deg * Math.PI) / 180;
@@ -38,140 +26,193 @@ function calcDistanceMeters(lat1, lon1, lat2, lon2) {
         Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
     return Math.round(R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
 }
-function detectCategoriesFromMessage(message) {
-    const text = message.toLowerCase();
-    const categories = [];
-    if (/駅|電車|地下鉄|鉄道/.test(text))
-        categories.push("station");
-    if (/バス|停留所|バス停/.test(text))
-        categories.push("bus_stop");
-    if (/服|洋服|アパレル|ファッション|衣料/.test(text))
-        categories.push("clothes");
-    if (/焼肉|焼き肉|肉|ホルモン/.test(text))
-        categories.push("yakiniku");
-    return categories.length > 0 ? categories : ["station", "bus_stop", "clothes", "yakiniku"];
+function classifyElement(tags) {
+    const nameLower = `${tags["name:ja"] || ""} ${tags.name || ""} ${tags.cuisine || ""}`.toLowerCase();
+    if (tags.railway === "station" || tags.station === "subway") {
+        return { category: "station", label: "駅" };
+    }
+    if (tags.highway === "bus_stop" || tags.public_transport === "stop_position") {
+        return { category: "bus", label: "バス停" };
+    }
+    if (nameLower.includes("yakiniku") ||
+        nameLower.includes("焼肉") ||
+        nameLower.includes("焼き肉") ||
+        (tags.amenity === "restaurant" && tags.cuisine?.includes("yakiniku"))) {
+        return { category: "yakiniku", label: "焼肉" };
+    }
+    if (tags.shop === "clothes" || tags.shop === "fashion" || tags.shop === "department_store") {
+        return { category: "clothing", label: "服屋" };
+    }
+    return null;
 }
 function buildOverpassQuery(lat, lon, radiusMeters) {
     return `
-[out:json][timeout:12];
+[out:json][timeout:8];
 (
   node["railway"="station"](around:${radiusMeters},${lat},${lon});
   node["highway"="bus_stop"](around:${radiusMeters},${lat},${lon});
-  node["shop"="clothes"](around:${radiusMeters},${lat},${lon});
-  way["shop"="clothes"](around:${radiusMeters},${lat},${lon});
-  node["amenity"="restaurant"]["cuisine"~"yakiniku|bbq|barbecue",i](around:${radiusMeters},${lat},${lon});
-  way["amenity"="restaurant"]["cuisine"~"yakiniku|bbq|barbecue",i](around:${radiusMeters},${lat},${lon});
+  nwr["shop"~"clothes|fashion|department_store"](around:${radiusMeters},${lat},${lon});
+  nwr["amenity"="restaurant"]["name"~"焼肉|焼き肉|yakiniku",i](around:${radiusMeters},${lat},${lon});
+  nwr["amenity"="restaurant"]["cuisine"~"yakiniku",i](around:${radiusMeters},${lat},${lon});
 );
 out center 40;
 `.trim();
 }
-function classifyElement(tags) {
-    if (tags.railway === "station")
-        return { category: "station", label: "駅" };
-    if (tags.highway === "bus_stop")
-        return { category: "bus_stop", label: "バス停" };
-    if (tags.shop === "clothes")
-        return { category: "clothes", label: "服屋" };
-    if (tags.amenity === "restaurant" && /yakiniku|bbq|barbecue/i.test(tags.cuisine || "")) {
-        return { category: "yakiniku", label: "焼肉屋" };
-    }
-    return null;
-}
 async function fetchNearbySpots(lat, lon, radiusMeters = 900) {
+    const cacheKey = `${lat.toFixed(3)},${lon.toFixed(3)},${radiusMeters}`;
+    const cached = placesCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+        return cached.spots;
+    }
     const query = buildOverpassQuery(lat, lon, radiusMeters);
-    const res = await fetch("https://overpass-api.de/api/interpreter", {
-        method: "POST",
-        headers: { "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8" },
-        body: `data=${encodeURIComponent(query)}`,
-    });
-    if (!res.ok) {
-        throw new Error(`Overpass HTTP ${res.status}`);
-    }
-    const data = (await res.json());
-    const spots = [];
-    for (const el of data.elements ?? []) {
-        const tags = el.tags ?? {};
-        const info = classifyElement(tags);
-        const name = tags["name:ja"] || tags.name;
-        const spotLat = el.lat ?? el.center?.lat;
-        const spotLon = el.lon ?? el.center?.lon;
-        if (!info || !name || typeof spotLat !== "number" || typeof spotLon !== "number")
-            continue;
-        spots.push({
-            id: String(el.id),
-            name,
-            category: info.category,
-            categoryLabel: info.label,
-            lat: spotLat,
-            lon: spotLon,
-            distanceMeters: calcDistanceMeters(lat, lon, spotLat, spotLon),
-        });
-    }
-    spots.sort((a, b) => a.distanceMeters - b.distanceMeters);
-    return spots.slice(0, 32);
-}
-async function callGeminiDirect(params) {
-    const apiKey = getGeminiApiKey();
-    const mode = (process.env.GEMINI_AUTH_MODE || "auto").toLowerCase();
-    const headersList = mode === "bearer"
-        ? [{ "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` }]
-        : mode === "header"
-            ? [{ "Content-Type": "application/json", "x-goog-api-key": apiKey }]
-            : [
-                { "Content-Type": "application/json", "x-goog-api-key": apiKey },
-                { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
-            ];
-    let lastStatus = 401;
-    let lastRaw = "";
-    for (const headers of headersList) {
-        const res = await fetch(GEMINI_ENDPOINT, {
-            method: "POST",
-            headers,
-            body: JSON.stringify({
-                contents: params.contents,
-                systemInstruction: { parts: [{ text: params.systemInstruction }] },
-            }),
-        });
-        const rawText = await res.text();
-        lastStatus = res.status;
-        lastRaw = rawText;
-        if (res.ok) {
-            const parsed = JSON.parse(rawText);
-            const text = (parsed.candidates?.[0]?.content?.parts ?? [])
-                .map((p) => p.text ?? "")
-                .join("")
-                .trim();
-            return { ok: true, status: 200, text };
+    const body = `data=${encodeURIComponent(query)}`;
+    let lastError = null;
+    for (const endpoint of OVERPASS_ENDPOINTS) {
+        try {
+            const res = await fetch(endpoint, {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
+                    "User-Agent": "KoiNavi/1.0 (Render)",
+                },
+                body,
+                signal: AbortSignal.timeout(6500),
+            });
+            if (!res.ok) {
+                lastError = new Error(`Overpass ${endpoint} HTTP ${res.status}`);
+                continue;
+            }
+            const data = (await res.json());
+            const spots = [];
+            const seen = new Set();
+            for (const el of data.elements ?? []) {
+                const tags = el.tags ?? {};
+                const info = classifyElement(tags);
+                const name = (tags["name:ja"] || tags.name || "").trim();
+                const spotLat = el.lat ?? el.center?.lat;
+                const spotLon = el.lon ?? el.center?.lon;
+                if (!info || !name || typeof spotLat !== "number" || typeof spotLon !== "number")
+                    continue;
+                const dedupKey = `${info.category}:${name}:${spotLat.toFixed(4)},${spotLon.toFixed(4)}`;
+                if (seen.has(dedupKey))
+                    continue;
+                seen.add(dedupKey);
+                spots.push({
+                    id: String(el.id),
+                    name,
+                    category: info.category,
+                    categoryLabel: info.label,
+                    lat: spotLat,
+                    lon: spotLon,
+                    distanceMeters: calcDistanceMeters(lat, lon, spotLat, spotLon),
+                });
+            }
+            spots.sort((a, b) => a.distanceMeters - b.distanceMeters);
+            const sliced = spots.slice(0, 32);
+            placesCache.set(cacheKey, { expiresAt: Date.now() + 5 * 60 * 1000, spots: sliced });
+            return sliced;
         }
-        if (!rawText.includes("ACCESS_TOKEN_TYPE_UNSUPPORTED")) {
-            break;
+        catch (err) {
+            lastError = err;
         }
     }
-    return { ok: false, status: lastStatus, text: "", rawError: lastRaw };
-}
-function buildFallbackKoiReply(message, spots) {
-    const categories = detectCategoriesFromMessage(message);
-    const filtered = spots.filter((s) => categories.includes(s.category)).slice(0, 6);
-    if (filtered.length === 0) {
-        return "うむ、Geminiの認証（AQキー）が401で弾かれておるが、現在地周辺の該当スポットは見つからなかったぞ。少し範囲を広げて再度申すがよい。";
+    if (cached) {
+        return cached.spots;
     }
-    const lines = filtered.map((s) => `・[${s.categoryLabel}] ${s.name}（約${s.distanceMeters}m）`);
-    return [
-        "うむ、Gemini側が401で弾かれておるため、地図データから直接案内するぞ！",
-        ...lines,
+    throw lastError instanceof Error ? lastError : new Error("All Overpass mirrors failed");
+}
+function buildGeminiHeaders(apiKey) {
+    return {
+        "Content-Type": "application/json",
+        "x-goog-api-key": apiKey.trim(),
+    };
+}
+async function callGeminiDirect(message, history, coords, spots) {
+    if (!GEMINI_API_KEY) {
+        throw new Error("GEMINI_API_KEY is not configured");
+    }
+    const systemInstruction = [
+        "あなたは『Koi Navi』の威厳ある長老の錦鯉じゃ。",
+        "語尾は「〜じゃ」「〜ぞ」「〜うむ」など落ち着いた長老口調にしつつ、簡潔で分かりやすく案内せよ。",
+        "駅・バス停・服屋・焼肉の周辺情報を踏まえて答えること。",
     ].join("\n");
+    const contextNote = coords
+        ? `現在地: lat=${coords.lat}, lon=${coords.lon}\n周辺候補: ${spots.length > 0
+            ? spots
+                .slice(0, 10)
+                .map((s) => `${s.name}(${s.categoryLabel}, 約${s.distanceMeters}m)`)
+                .join(" / ")
+            : "なし"}`
+        : "現在地: 未取得";
+    const contents = [
+        ...history.slice(-8).map((turn) => ({
+            role: turn.role === "model" ? "model" : "user",
+            parts: [{ text: turn.text }],
+        })),
+        {
+            role: "user",
+            parts: [{ text: `${contextNote}\n\n質問: ${message}` }],
+        },
+    ];
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(GEMINI_MODEL)}:generateContent`;
+    const res = await fetch(url, {
+        method: "POST",
+        headers: buildGeminiHeaders(GEMINI_API_KEY),
+        body: JSON.stringify({
+            systemInstruction: { parts: [{ text: systemInstruction }] },
+            contents,
+            generationConfig: {
+                temperature: 0.7,
+                maxOutputTokens: 400,
+            },
+        }),
+        signal: AbortSignal.timeout(15000),
+    });
+    const rawText = await res.text();
+    if (!res.ok) {
+        throw new Error(`Gemini HTTP ${res.status}: ${rawText.slice(0, 400)}`);
+    }
+    const parsed = JSON.parse(rawText);
+    const reply = parsed.candidates?.[0]?.content?.parts
+        ?.map((p) => p.text || "")
+        .join("")
+        .trim();
+    if (!reply) {
+        throw new Error("Gemini returned empty response");
+    }
+    return reply;
+}
+function buildFallbackReply(message, spots) {
+    const lower = message.toLowerCase();
+    let filtered = spots;
+    if (lower.includes("駅") || lower.includes("電車") || lower.includes("station")) {
+        filtered = spots.filter((s) => s.category === "station");
+    }
+    else if (lower.includes("バス") || lower.includes("bus")) {
+        filtered = spots.filter((s) => s.category === "bus");
+    }
+    else if (lower.includes("服") || lower.includes("衣類") || lower.includes("clothes")) {
+        filtered = spots.filter((s) => s.category === "clothing");
+    }
+    else if (lower.includes("焼肉") || lower.includes("焼き肉") || lower.includes("yakiniku")) {
+        filtered = spots.filter((s) => s.category === "yakiniku");
+    }
+    const picks = (filtered.length > 0 ? filtered : spots).slice(0, 4);
+    if (picks.length === 0) {
+        return "うむ、今のところ周辺の手がかりが見当たらぬ。少し待ってから再度ためすのじゃ。";
+    }
+    const summary = picks.map((s) => `${s.name}（${s.categoryLabel}・約${s.distanceMeters}m）`).join("、");
+    return `うむ、近場では ${summary} あたりが挙がっておるぞ。`;
 }
 app.get("/api/health", (_req, res) => {
-    const rawKey = process.env.GEMINI_API_KEY ?? "";
-    const key = normalizeApiKey(rawKey);
     res.json({
         ok: true,
-        hasGeminiKey: Boolean(key),
-        keyLength: key.length,
-        keyPrefix: key ? key.slice(0, 4) : null,
-        startsWithAQ: key.startsWith("AQ."),
-        startsWithAIza: key.startsWith("AIza"),
-        authMode: process.env.GEMINI_AUTH_MODE || "auto",
+        model: GEMINI_MODEL,
+        hasGeminiKey: Boolean(GEMINI_API_KEY),
+        keyLength: GEMINI_API_KEY.length,
+        startsWithAQ: GEMINI_API_KEY.startsWith("AQ."),
+        authHeader: "x-goog-api-key",
+        cacheEntries: placesCache.size,
     });
 });
 app.get("/api/places", async (req, res) => {
@@ -181,76 +222,60 @@ app.get("/api/places", async (req, res) => {
     if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
         return res.status(400).json({ error: "lat and lon are required" });
     }
-    try {
-        const spots = await fetchNearbySpots(lat, lon, radius);
-        return res.json({ spots });
+    const radii = radius === 900 ? [900, 500] : [radius];
+    for (const r of radii) {
+        try {
+            const spots = await fetchNearbySpots(lat, lon, r);
+            if (spots.length > 0 || r === radii[radii.length - 1]) {
+                return res.json({ spots, radius: r, degraded: false });
+            }
+        }
+        catch (err) {
+            console.warn(`[/api/places] radius=${r} failed:`, err);
+        }
     }
-    catch (err) {
-        console.error("[/api/places]", err);
-        return res.status(502).json({ error: "Failed to fetch nearby places" });
-    }
+    return res.json({
+        spots: [],
+        radius,
+        degraded: true,
+        warning: "Overpass API temporarily unavailable",
+    });
 });
 app.post("/api/chat", async (req, res) => {
     const body = (req.body || {});
-    const message = typeof body.message === "string" ? body.message.trim() : "";
+    const message = String(body.message || "").trim();
     if (!message) {
         return res.status(400).json({ error: "message is required" });
     }
-    let spots = Array.isArray(body.spots) ? body.spots : [];
-    if (spots.length === 0 &&
-        body.coords &&
+    const coords = body.coords &&
         typeof body.coords.lat === "number" &&
-        typeof body.coords.lon === "number") {
+        typeof body.coords.lon === "number" &&
+        Number.isFinite(body.coords.lat) &&
+        Number.isFinite(body.coords.lon)
+        ? { lat: body.coords.lat, lon: body.coords.lon }
+        : null;
+    let spots = [];
+    if (coords) {
         try {
-            spots = await fetchNearbySpots(body.coords.lat, body.coords.lon, 900);
+            spots = await fetchNearbySpots(coords.lat, coords.lon, 900);
         }
         catch {
             spots = [];
         }
     }
-    const spotSummary = spots.length > 0
-        ? spots
-            .slice(0, 18)
-            .map((s) => `${s.categoryLabel}:${s.name}(${s.distanceMeters}m)`)
-            .join(", ")
-        : "位置情報未取得";
-    const history = Array.isArray(body.history)
-        ? body.history
-            .filter((h) => typeof (h.text ?? h.content) === "string")
-            .slice(-8)
-            .map((h) => ({
-            role: (h.role === "model" ? "model" : "user"),
-            parts: [{ text: String(h.text ?? h.content) }],
-        }))
-        : [];
-    const systemInstruction = [
-        "あなたは威厳がありつつも親しみやすい赤黒の錦鯉キャラクターです。威勢よく短めに答えてください。",
-        "ユーザーの現在地周辺の駅・バス停・服屋・焼肉屋を優先して案内してください。",
-        `周辺データ: ${spotSummary}`,
-    ].join("\n");
     try {
-        const gem = await callGeminiDirect({
-            contents: [...history, { role: "user", parts: [{ text: message }] }],
-            systemInstruction,
-        });
-        if (gem.ok && gem.text) {
-            return res.json({ reply: gem.text, source: "gemini", spots });
-        }
-        const fallbackReply = buildFallbackKoiReply(message, spots);
+        const reply = await callGeminiDirect(message, Array.isArray(body.history) ? body.history : [], coords, spots);
         return res.json({
-            reply: fallbackReply,
-            source: "fallback_overpass",
-            geminiStatus: gem.status,
-            geminiError: gem.rawError,
+            source: "gemini",
+            reply,
             spots,
         });
     }
     catch (err) {
-        const fallbackReply = buildFallbackKoiReply(message, spots);
+        console.warn("[/api/chat] Gemini fallback:", err);
         return res.json({
-            reply: fallbackReply,
-            source: "fallback_error",
-            error: err instanceof Error ? err.message : "Unknown error",
+            source: "fallback",
+            reply: buildFallbackReply(message, spots),
             spots,
         });
     }
@@ -258,6 +283,6 @@ app.post("/api/chat", async (req, res) => {
 app.get("*", (_req, res) => {
     res.sendFile(path_1.default.join(process.cwd(), "public", "index.html"));
 });
-app.listen(PORT, "0.0.0.0", () => {
-    console.log(`Koi Spot Guide running on http://0.0.0.0:${PORT}`);
+app.listen(PORT, () => {
+    console.log(`Koi Navi listening on http://localhost:${PORT}`);
 });
