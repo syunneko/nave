@@ -19,7 +19,6 @@ interface ChatTurn {
 }
 
 const MAX_SPOKEN_SPOTS = 2;
-const MAX_PANEL_SPOTS = 25;
 
 const VALID_CATEGORIES = new Set<SpotCategory>([
   "station",
@@ -370,7 +369,7 @@ async function callGeminiDirect(
   return reply;
 }
 
-function buildFallbackReply(message: string, spokenSpots: SpotItem[]): string {
+function buildFallbackReply(_message: string, spokenSpots: SpotItem[]): string {
   if (spokenSpots.length === 0) {
     return "うむ、今のところ周辺の手がかりが見当たらぬ。駅やうどん、そば、コーヒーなど知りたいものを告げてみるのじゃ。";
   }
@@ -425,6 +424,51 @@ app.get("/api/places", async (req: Request, res: Response) => {
     degraded: true,
     warning: "Overpass API temporarily unavailable",
   });
+});
+
+app.get("/api/route", async (req: Request, res: Response) => {
+  const fromLat = Number(req.query.fromLat);
+  const fromLon = Number(req.query.fromLon);
+  const toLat = Number(req.query.toLat);
+  const toLon = Number(req.query.toLon);
+
+  if (
+    !Number.isFinite(fromLat) ||
+    !Number.isFinite(fromLon) ||
+    !Number.isFinite(toLat) ||
+    !Number.isFinite(toLon)
+  ) {
+    return res.status(400).json({ error: "fromLat, fromLon, toLat, toLon are required" });
+  }
+
+  try {
+    const url =
+      `https://router.project-osrm.org/route/v1/foot/` +
+      `${fromLon},${fromLat};${toLon},${toLat}?overview=full&geometries=geojson`;
+    const r = await fetch(url, { signal: AbortSignal.timeout(7000) });
+    if (!r.ok) {
+      return res.status(502).json({ error: `OSRM HTTP ${r.status}` });
+    }
+    const data = (await r.json()) as {
+      routes?: Array<{
+        distance: number;
+        duration: number;
+        geometry: { coordinates: Array<[number, number]> };
+      }>;
+    };
+    const route = data.routes?.[0];
+    if (!route) {
+      return res.status(404).json({ error: "route not found" });
+    }
+    return res.json({
+      distanceMeters: Math.round(route.distance),
+      durationSeconds: Math.round(route.duration),
+      coords: route.geometry.coordinates.map(([lon, lat]) => [lat, lon]),
+    });
+  } catch (err) {
+    console.warn("[/api/route] failed:", err);
+    return res.status(502).json({ error: "route service unavailable" });
+  }
 });
 
 app.post("/api/chat", async (req: Request, res: Response) => {

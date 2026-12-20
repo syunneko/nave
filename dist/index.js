@@ -6,7 +6,6 @@ Object.defineProperty(exports, "__esModule", { value: true });
 const express_1 = __importDefault(require("express"));
 const path_1 = __importDefault(require("path"));
 const MAX_SPOKEN_SPOTS = 2;
-const MAX_PANEL_SPOTS = 25;
 const VALID_CATEGORIES = new Set([
     "station",
     "bus",
@@ -296,7 +295,7 @@ async function callGeminiDirect(message, history, coords, spokenSpots) {
     }
     return reply;
 }
-function buildFallbackReply(message, spokenSpots) {
+function buildFallbackReply(_message, spokenSpots) {
     if (spokenSpots.length === 0) {
         return "うむ、今のところ周辺の手がかりが見当たらぬ。駅やうどん、そば、コーヒーなど知りたいものを告げてみるのじゃ。";
     }
@@ -345,6 +344,40 @@ app.get("/api/places", async (req, res) => {
         degraded: true,
         warning: "Overpass API temporarily unavailable",
     });
+});
+app.get("/api/route", async (req, res) => {
+    const fromLat = Number(req.query.fromLat);
+    const fromLon = Number(req.query.fromLon);
+    const toLat = Number(req.query.toLat);
+    const toLon = Number(req.query.toLon);
+    if (!Number.isFinite(fromLat) ||
+        !Number.isFinite(fromLon) ||
+        !Number.isFinite(toLat) ||
+        !Number.isFinite(toLon)) {
+        return res.status(400).json({ error: "fromLat, fromLon, toLat, toLon are required" });
+    }
+    try {
+        const url = `https://router.project-osrm.org/route/v1/foot/` +
+            `${fromLon},${fromLat};${toLon},${toLat}?overview=full&geometries=geojson`;
+        const r = await fetch(url, { signal: AbortSignal.timeout(7000) });
+        if (!r.ok) {
+            return res.status(502).json({ error: `OSRM HTTP ${r.status}` });
+        }
+        const data = (await r.json());
+        const route = data.routes?.[0];
+        if (!route) {
+            return res.status(404).json({ error: "route not found" });
+        }
+        return res.json({
+            distanceMeters: Math.round(route.distance),
+            durationSeconds: Math.round(route.duration),
+            coords: route.geometry.coordinates.map(([lon, lat]) => [lat, lon]),
+        });
+    }
+    catch (err) {
+        console.warn("[/api/route] failed:", err);
+        return res.status(502).json({ error: "route service unavailable" });
+    }
 });
 app.post("/api/chat", async (req, res) => {
     const body = (req.body || {});
