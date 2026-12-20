@@ -8,37 +8,28 @@
       this.cols = options.cols || 8;
       this.rows = options.rows || 4;
       this.transparentBlack = Boolean(options.transparentBlack);
+      this.scaleRatio = options.scaleRatio || 0.92;
       this.onStatus = options.onStatus || (() => {});
 
-      this.image = new Image();
+      this.image = null;
       this.processedCanvas = null;
       this.loaded = false;
+      this.loadToken = 0;
       this.mode = "idle";
       this.frameIndex = 0;
       this.lastTick = 0;
       this.frameInterval = 140;
 
-      this.animations = {
+      this.defaultAnimations = {
         idle: [0, 1, 2, 1, 0, 6, 0, 1],
         thinking: [8, 9, 10, 11, 10, 9],
         speaking: [16, 17, 18, 19, 18, 17, 20, 17],
         excited: [18, 19, 21, 22, 19, 18],
       };
-
-      this.image.onload = () => {
-        this.processedCanvas = this.transparentBlack
-          ? this.buildKeyedCanvas(this.image)
-          : null;
-        this.loaded = true;
-        this.onStatus("スプライト読込完了");
-      };
-      this.image.onerror = () => {
-        this.loaded = false;
-        this.onStatus("スプライト読込失敗");
-      };
+      this.animations = options.animations || this.defaultAnimations;
 
       if (options.sheetSrc) {
-        this.image.src = options.sheetSrc;
+        this.loadSheet(options.sheetSrc);
       }
 
       this.loop = this.loop.bind(this);
@@ -57,10 +48,7 @@
       const px = data.data;
 
       for (let i = 0; i < px.length; i += 4) {
-        const r = px[i];
-        const g = px[i + 1];
-        const b = px[i + 2];
-        const maxC = Math.max(r, g, b);
+        const maxC = Math.max(px[i], px[i + 1], px[i + 2]);
         if (maxC < 26) {
           px[i + 3] = 0;
         } else if (maxC < 52) {
@@ -71,29 +59,38 @@
       return off;
     }
 
+    loadSheet(sheetSrc) {
+      if (!sheetSrc) return;
+      const token = ++this.loadToken;
+      this.loaded = false;
+      this.processedCanvas = null;
+
+      const img = new Image();
+      img.onload = () => {
+        if (token !== this.loadToken) return;
+        this.image = img;
+        this.processedCanvas = this.transparentBlack
+          ? this.buildKeyedCanvas(img)
+          : null;
+        this.loaded = true;
+        this.onStatus("スプライト読込完了");
+      };
+      img.onerror = () => {
+        if (token !== this.loadToken) return;
+        this.loaded = false;
+        this.onStatus(`スプライト読込失敗: ${sheetSrc}`);
+      };
+      img.src = sheetSrc;
+    }
+
     setSheet(options = {}) {
       this.cols = options.cols || 8;
       this.rows = options.rows || 4;
       this.transparentBlack = Boolean(options.transparentBlack);
+      this.scaleRatio = options.scaleRatio || 0.92;
+      this.animations = options.animations || this.defaultAnimations;
       this.frameIndex = 0;
-      this.loaded = false;
-      this.processedCanvas = null;
-
-      if (options.sheetSrc) {
-        this.image = new Image();
-        this.image.onload = () => {
-          this.processedCanvas = this.transparentBlack
-            ? this.buildKeyedCanvas(this.image)
-            : null;
-          this.loaded = true;
-          this.onStatus("スプライト読込完了");
-        };
-        this.image.onerror = () => {
-          this.loaded = false;
-          this.onStatus("スプライト読込失敗");
-        };
-        this.image.src = options.sheetSrc;
-      }
+      this.loadSheet(options.sheetSrc);
     }
 
     setMode(mode) {
@@ -106,7 +103,7 @@
     loop(timestamp) {
       if (!this.canvas || !this.ctx) return;
 
-      const seq = this.animations[this.mode] || this.animations.idle;
+      const seq = this.animations[this.mode] || this.defaultAnimations.idle;
       const interval =
         this.mode === "speaking" ? 110 : this.mode === "excited" ? 95 : this.frameInterval;
 
@@ -120,11 +117,12 @@
       this.ctx.clearRect(0, 0, w, h);
 
       const source = this.processedCanvas || this.image;
-      const srcW = this.image.naturalWidth || this.image.width;
-      const srcH = this.image.naturalHeight || this.image.height;
+      const srcW = this.image ? (this.image.naturalWidth || this.image.width) : 0;
+      const srcH = this.image ? (this.image.naturalHeight || this.image.height) : 0;
 
       if (this.loaded && source && srcW > 0 && srcH > 0) {
-        const frame = seq[this.frameIndex] % (this.cols * this.rows);
+        const totalFrames = this.cols * this.rows;
+        const frame = seq[this.frameIndex] % totalFrames;
         const col = frame % this.cols;
         const row = Math.floor(frame / this.cols);
         const fw = srcW / this.cols;
@@ -137,7 +135,7 @@
             ? Math.abs(Math.sin(timestamp / 110)) * -10
             : Math.sin(timestamp / 420) * 4;
 
-        const scale = Math.min((w * 0.86) / fw, (h * 0.86) / fh);
+        const scale = Math.min((w * this.scaleRatio) / fw, (h * this.scaleRatio) / fh);
         const dw = fw * scale;
         const dh = fh * scale;
         const dx = (w - dw) / 2;
