@@ -182,7 +182,7 @@ async function callGeminiDirect(
   const systemInstruction = [
     "あなたは『Koi Navi』の威厳ある長老の錦鯉じゃ。",
     "語尾は「〜じゃ」「〜ぞ」「〜うむ」など落ち着いた長老口調にしつつ、簡潔で分かりやすく案内せよ。",
-    "焼肉屋や服屋に限らず、渡された周辺候補から近くで実際に見つかった店や施設を優先して教えること。",
+    "特定の店種に決め打ちせず、渡された周辺候補から質問に合う店や施設（駅・バス停・ハンバーガーや飲食・買い物・施設）を優先して教えること。",
   ].join("\n");
 
   const contextNote = coords
@@ -256,6 +256,9 @@ function buildFallbackReply(message: string, spots: SpotItem[]): string {
   } else if (lower.includes("バス") || lower.includes("bus")) {
     filtered = spots.filter((s) => s.category === "bus");
   } else if (
+    lower.includes("ハンバーガー") ||
+    lower.includes("バーガー") ||
+    lower.includes("burger") ||
     lower.includes("焼肉") ||
     lower.includes("飯") ||
     lower.includes("食べ") ||
@@ -270,6 +273,8 @@ function buildFallbackReply(message: string, spots: SpotItem[]): string {
     lower.includes("ショップ")
   ) {
     filtered = spots.filter((s) => s.category === "shop");
+  } else if (lower.includes("コンビニ") || lower.includes("薬局") || lower.includes("施設")) {
+    filtered = spots.filter((s) => s.category === "facility");
   }
 
   const picks = (filtered.length > 0 ? filtered : spots).slice(0, 5);
