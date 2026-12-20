@@ -5,8 +5,32 @@
   const MAX_SPOKEN_SPOTS = 2;
   const MAX_PANEL_SPOTS = 25;
 
+  function getCharacterProfile() {
+    const profiles = window.KoiCharacters || {};
+    return (
+      profiles[state.characterId] ||
+      profiles.koi || {
+        id: "koi",
+        name: "長老・錦鯉",
+        sheetSrc: "./assets/KoiAI.png",
+        cols: 8,
+        rows: 4,
+        transparentBlack: false,
+        pitch: 0.85,
+        rate: 0.98,
+        greeting: "うむ、よく来たな。",
+        placeholder: "話しかけてみよ",
+      }
+    );
+  }
+
+  const initialProfile = getCharacterProfile();
+
   const sprite = new window.KoiSprite("koiCanvas", {
-    sheetSrc: "./assets/KoiAI.png",
+    sheetSrc: initialProfile.sheetSrc,
+    cols: initialProfile.cols,
+    rows: initialProfile.rows,
+    transparentBlack: initialProfile.transparentBlack,
     onStatus: (msg) => {
       const badge = $("statusBadge");
       if (badge && msg.includes("失敗")) {
@@ -107,6 +131,53 @@
   function closeMapModal() {
     $("mapPanel")?.classList.remove("is-open");
     $("mapBackdrop")?.classList.remove("is-open");
+  }
+
+  function openSettingsModal() {
+    $("settingsPanel")?.classList.add("is-open");
+    $("settingsBackdrop")?.classList.add("is-open");
+  }
+
+  function closeSettingsModal() {
+    $("settingsPanel")?.classList.remove("is-open");
+    $("settingsBackdrop")?.classList.remove("is-open");
+  }
+
+  function applyCharacterUI(announce = false) {
+    const profile = getCharacterProfile();
+    const nameTag = document.querySelector(".koi-name-tag");
+    if (nameTag) nameTag.textContent = profile.name;
+    if ($("userBubble")) $("userBubble").textContent = profile.placeholder;
+    if ($("koiReply") && announce) $("koiReply").textContent = profile.greeting;
+
+    document.querySelectorAll(".char-card").forEach((btn) => {
+      btn.classList.toggle("is-active", btn.dataset.char === profile.id);
+    });
+
+    sprite.setSheet({
+      sheetSrc: profile.sheetSrc,
+      cols: profile.cols,
+      rows: profile.rows,
+      transparentBlack: profile.transparentBlack,
+    });
+
+    if (announce) {
+      speak(profile.greeting, { cancelPrevious: true, dedupMs: 1000 });
+    }
+  }
+
+  function setCharacter(characterId) {
+    const profiles = window.KoiCharacters || {};
+    if (!profiles[characterId]) return;
+    state.characterId = characterId;
+    try {
+      const key = window.KoiCharacterStorageKey || "koinavi_character_v1";
+      sessionStorage.setItem(key, characterId);
+      localStorage.setItem(key, characterId);
+    } catch {
+      // ignore
+    }
+    applyCharacterUI(true);
   }
 
   function detectGoIntent(message) {
@@ -293,14 +364,15 @@
     const mySeq = ++speechSeq;
     lastSpokenText = cleaned;
     lastSpokenAt = now;
+    const profile = getCharacterProfile();
 
     const startUtterance = () => {
       if (mySeq !== speechSeq) return;
       try {
         const utter = new SpeechSynthesisUtterance(cleaned);
         utter.lang = "ja-JP";
-        utter.pitch = 0.85;
-        utter.rate = 0.98;
+        utter.pitch = profile.pitch;
+        utter.rate = profile.rate;
         utter.onstart = () => {
           if (mySeq !== speechSeq) return;
           clearExcitedTimer();
@@ -453,7 +525,6 @@
     canvas.height = Math.round(cssH * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    // 普通の地図になじむ明るめの下地
     ctx.fillStyle = "#e8eef2";
     ctx.fillRect(0, 0, cssW, cssH);
 
@@ -555,12 +626,10 @@
       }
     }
 
-    // 方位記号
     ctx.fillStyle = "#0f172a";
     ctx.font = "bold 13px sans-serif";
     ctx.fillText("N ↑", cssW - 42, 26);
 
-    // ルート線（白縁＋青線）
     ctx.save();
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
@@ -579,7 +648,6 @@
     ctx.stroke();
     ctx.restore();
 
-    // 現在地（青）
     const [sx, sy] = toXY(fromLat, fromLon);
     ctx.fillStyle = "rgba(37, 99, 235, 0.25)";
     ctx.beginPath();
@@ -590,7 +658,6 @@
     ctx.arc(sx, sy, 8, 0, Math.PI * 2);
     ctx.fill();
 
-    // 目的地（赤）
     const [dx, dy] = toXY(toLat, toLon);
     ctx.fillStyle = "rgba(220, 38, 38, 0.28)";
     ctx.beginPath();
@@ -601,7 +668,6 @@
     ctx.arc(dx, dy, 10, 0, Math.PI * 2);
     ctx.fill();
 
-    // ラベル
     ctx.font = "bold 13px sans-serif";
     const drawBadge = (label, x, y, bg) => {
       const tw = ctx.measureText(label).width;
@@ -620,9 +686,12 @@
   }
 
   async function openGuideMapForMessage(message) {
+    const isNavi = state.characterId === "navi";
     const dest = pickDestinationSpot(message);
     if (!dest) {
-      const msg = "うむ、まだ行き先が決まっておらぬ。先に駅やお店を尋ねてみるのじゃ。";
+      const msg = isNavi
+        ? "まだ行き先が決まってないよ。先に駅やお店を聞いてね。"
+        : "うむ、まだ行き先が決まっておらぬ。先に駅やお店を尋ねてみるのじゃ。";
       if ($("koiReply")) $("koiReply").textContent = msg;
       speak(msg, { cancelPrevious: true });
       return;
@@ -630,7 +699,9 @@
 
     const fromCoords = state.coords || (await reacquireCoords(false));
     if (!fromCoords) {
-      const msg = "うむ、現在地が取れぬゆえ地図を出せぬ。位置情報を確かめておくれ。";
+      const msg = isNavi
+        ? "現在地が取れなくて地図を出せないよ。位置情報を確認してね。"
+        : "うむ、現在地が取れぬゆえ地図を出せぬ。位置情報を確かめておくれ。";
       if ($("koiReply")) $("koiReply").textContent = msg;
       speak(msg, { cancelPrevious: true });
       return;
@@ -659,7 +730,9 @@
     }
     requestAnimationFrame(() => drawRouteCanvas(fromCoords, dest, routeCoords));
 
-    const reply = `うむ、${dest.name}までは約${distanceMeters}メートル、徒歩でおよそ${durationMinutes}分じゃ。地図を示したぞ。`;
+    const reply = isNavi
+      ? `${dest.name}までは約${distanceMeters}メートル、歩いて約${durationMinutes}分だよ！地図を表示したね。`
+      : `うむ、${dest.name}までは約${distanceMeters}メートル、徒歩でおよそ${durationMinutes}分じゃ。地図を示したぞ。`;
     if ($("koiReply")) $("koiReply").textContent = reply;
     sprite.setMode("excited");
     speak(reply, { cancelPrevious: true, dedupMs: 1500 });
@@ -701,7 +774,10 @@
       const needsReacquire = categories.length > 0 && (!coords || panelSpots.length === 0);
 
       if (needsReacquire) {
-        const notice = "うむ、話しかけると今調べておるぞ。GPSを確かめておるゆえ、しばし待て。";
+        const notice =
+          state.characterId === "navi"
+            ? "今チェックしてるよ！GPSを確認中だからちょっと待ってね。"
+            : "うむ、話しかけると今調べておるぞ。GPSを確かめておるゆえ、しばし待て。";
         if ($("koiReply")) $("koiReply").textContent = notice;
         if (badge) badge.textContent = "GPS再取得＆検索中…";
         speak(notice, { cancelPrevious: true, dedupMs: 5000 });
@@ -723,7 +799,7 @@
           }
         }
       } else if (badge) {
-        badge.textContent = "長老が考え中…";
+        badge.textContent = "考え中…";
       }
 
       const speakSpots = panelSpots.slice(0, MAX_SPOKEN_SPOTS);
@@ -733,6 +809,7 @@
           coords,
           spots: speakSpots,
           categories,
+          characterId: state.characterId,
         });
 
         if (Array.isArray(data.spots) && data.spots.length > 0) {
@@ -767,7 +844,7 @@
         }
       } catch (err) {
         if ($("koiReply")) {
-          $("koiReply").textContent = `すまぬ、通信に失敗したぞ: ${err.message}`;
+          $("koiReply").textContent = `通信に失敗したよ: ${err.message}`;
         }
         if (badge) badge.textContent = "エラー";
         sprite.setMode("idle");
@@ -864,6 +941,7 @@
 
   document.addEventListener("DOMContentLoaded", async () => {
     initVoice();
+    applyCharacterUI(false);
 
     const badge = $("statusBadge");
     if (badge) badge.textContent = "現在地を確認中…";
@@ -876,6 +954,21 @@
 
     $("closeMapBtn")?.addEventListener("click", closeMapModal);
     $("mapBackdrop")?.addEventListener("click", closeMapModal);
+
+    $("settingsBtn")?.addEventListener("click", openSettingsModal);
+    $("closeSettingsBtn")?.addEventListener("click", closeSettingsModal);
+    $("settingsBackdrop")?.addEventListener("click", closeSettingsModal);
+
+    document.querySelectorAll(".char-card").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        unlockSpeech();
+        const charId = btn.dataset.char;
+        if (charId) {
+          setCharacter(charId);
+          closeSettingsModal();
+        }
+      });
+    });
 
     $("sendBtn")?.addEventListener("click", submitInput);
     $("chatInput")?.addEventListener("keydown", (e) => {

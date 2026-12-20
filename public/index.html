@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>Koi Navi - 長老錦鯉と話す周辺案内</title>
+  <title>Koi Navi - キャラと話す周辺案内</title>
   <link rel="stylesheet" href="./style.css" />
 </head>
 <body>
@@ -17,6 +17,7 @@
         <span id="statusBadge" class="status-badge">準備中…</span>
         <button id="gpsBtn" class="icon-btn" type="button" title="現在地を更新">📍</button>
         <button id="toggleSpotsBtn" class="icon-btn spots-toggle-btn" type="button" title="周辺スポット一覧">🗺️</button>
+        <button id="settingsBtn" class="icon-btn" type="button" title="キャラクター設定">⚙️</button>
       </div>
     </header>
 
@@ -96,6 +97,24 @@
     </div>
     <p id="mapMeta" class="map-meta">目的地を選択してください</p>
     <canvas id="routeCanvas" width="640" height="420"></canvas>
+  </section>
+
+  <div id="settingsBackdrop" class="map-backdrop"></div>
+  <section id="settingsPanel" class="settings-panel" aria-label="キャラクター設定">
+    <div class="map-panel-header">
+      <h2>キャラクター設定</h2>
+      <button id="closeSettingsBtn" class="close-spots-btn" type="button">閉じる</button>
+    </div>
+    <div class="char-grid" role="radiogroup" aria-label="案内キャラクター">
+      <button class="char-card is-active" type="button" data-char="koi">
+        <span class="char-card-title">長老・錦鯉</span>
+        <span class="char-card-sub">落ち着いた長老口調</span>
+      </button>
+      <button class="char-card" type="button" data-char="navi">
+        <span class="char-card-title">案内ナビくん</span>
+        <span class="char-card-sub">元気なナビゲート口調</span>
+      </button>
+    </div>
   </section>
 
   <script src="./js/state.js"></script>

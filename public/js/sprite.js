@@ -1,147 +1,157 @@
 (function () {
-  const ROWS = 4;
-  const COLS = 4;
-
-  const ANIMATIONS = {
-    idle: { row: 0, frames: [0, 1, 2, 3], fps: 4 },
-    thinking: { row: 1, frames: [0, 1, 2, 3], fps: 5 },
-    speaking: { row: 2, frames: [0, 1, 2, 3], fps: 8 },
-    excited: { row: 3, frames: [0, 1, 2, 3], fps: 8 },
-  };
-
   class KoiSprite {
     constructor(canvasId, options = {}) {
       this.canvas = document.getElementById(canvasId);
-      this.ctx = this.canvas ? this.canvas.getContext("2d") : null;
-      this.sheetSrc = options.sheetSrc || "./assets/KoiAI.png";
+      this.ctx = this.canvas
+        ? this.canvas.getContext("2d", { willReadFrequently: true })
+        : null;
+      this.cols = options.cols || 8;
+      this.rows = options.rows || 4;
+      this.transparentBlack = Boolean(options.transparentBlack);
+      this.onStatus = options.onStatus || (() => {});
 
+      this.image = new Image();
+      this.processedCanvas = null;
+      this.loaded = false;
       this.mode = "idle";
       this.frameIndex = 0;
-      this.lastFrameTime = 0;
-      this.t = 0;
+      this.lastTick = 0;
+      this.frameInterval = 140;
 
-      this.sheetReady = false;
-      this.sheetFailed = false;
-      this.cleanSheet = document.createElement("canvas");
-      this.cleanCtx = this.cleanSheet.getContext("2d", { willReadFrequently: true });
-
-      this.loadSheet();
-      this.startLoop();
-    }
-
-    loadSheet() {
-      const img = new Image();
-      img.onload = () => {
-        this.buildKeyedSheet(img);
-        this.sheetReady = true;
+      this.animations = {
+        idle: [0, 1, 2, 1, 0, 6, 0, 1],
+        thinking: [8, 9, 10, 11, 10, 9],
+        speaking: [16, 17, 18, 19, 18, 17, 20, 17],
+        excited: [18, 19, 21, 22, 19, 18],
       };
-      img.onerror = () => {
-        this.sheetFailed = true;
+
+      this.image.onload = () => {
+        this.processedCanvas = this.transparentBlack
+          ? this.buildKeyedCanvas(this.image)
+          : null;
+        this.loaded = true;
+        this.onStatus("スプライト読込完了");
       };
-      img.src = this.sheetSrc;
-    }
+      this.image.onerror = () => {
+        this.loaded = false;
+        this.onStatus("スプライト読込失敗");
+      };
 
-    buildKeyedSheet(img) {
-      if (!this.cleanCtx) return;
-      this.cleanSheet.width = img.naturalWidth;
-      this.cleanSheet.height = img.naturalHeight;
-      this.cleanCtx.clearRect(0, 0, img.naturalWidth, img.naturalHeight);
-      this.cleanCtx.drawImage(img, 0, 0);
-
-      const imageData = this.cleanCtx.getImageData(0, 0, img.naturalWidth, img.naturalHeight);
-      const data = imageData.data;
-
-      for (let i = 0; i < data.length; i += 4) {
-        const r = data[i];
-        const g = data[i + 1];
-        const b = data[i + 2];
-        const minCh = Math.min(r, g, b);
-        const maxCh = Math.max(r, g, b);
-
-        // 純白〜ごく薄い背景を完全透過
-        if (minCh >= 242 && maxCh - minCh <= 14) {
-          data[i + 3] = 0;
-          continue;
-        }
-
-        // 輪郭付近の明るいグレーを半透明化して馴染ませる
-        if (minCh >= 215 && maxCh - minCh <= 22) {
-          const alphaScale = (242 - minCh) / 27;
-          data[i + 3] = Math.max(0, Math.min(255, Math.round(data[i + 3] * alphaScale)));
-        }
+      if (options.sheetSrc) {
+        this.image.src = options.sheetSrc;
       }
 
-      this.cleanCtx.putImageData(imageData, 0, 0);
+      this.loop = this.loop.bind(this);
+      requestAnimationFrame(this.loop);
+    }
+
+    buildKeyedCanvas(img) {
+      const off = document.createElement("canvas");
+      off.width = img.naturalWidth || img.width;
+      off.height = img.naturalHeight || img.height;
+      const octx = off.getContext("2d");
+      if (!octx || !off.width || !off.height) return null;
+
+      octx.drawImage(img, 0, 0);
+      const data = octx.getImageData(0, 0, off.width, off.height);
+      const px = data.data;
+
+      for (let i = 0; i < px.length; i += 4) {
+        const r = px[i];
+        const g = px[i + 1];
+        const b = px[i + 2];
+        const maxC = Math.max(r, g, b);
+        if (maxC < 26) {
+          px[i + 3] = 0;
+        } else if (maxC < 52) {
+          px[i + 3] = Math.round(((maxC - 26) / 26) * 255);
+        }
+      }
+      octx.putImageData(data, 0, 0);
+      return off;
+    }
+
+    setSheet(options = {}) {
+      this.cols = options.cols || 8;
+      this.rows = options.rows || 4;
+      this.transparentBlack = Boolean(options.transparentBlack);
+      this.frameIndex = 0;
+      this.loaded = false;
+      this.processedCanvas = null;
+
+      if (options.sheetSrc) {
+        this.image = new Image();
+        this.image.onload = () => {
+          this.processedCanvas = this.transparentBlack
+            ? this.buildKeyedCanvas(this.image)
+            : null;
+          this.loaded = true;
+          this.onStatus("スプライト読込完了");
+        };
+        this.image.onerror = () => {
+          this.loaded = false;
+          this.onStatus("スプライト読込失敗");
+        };
+        this.image.src = options.sheetSrc;
+      }
     }
 
     setMode(mode) {
-      if (ANIMATIONS[mode] && this.mode !== mode) {
+      if (this.mode !== mode) {
         this.mode = mode;
         this.frameIndex = 0;
-        this.lastFrameTime = performance.now();
       }
     }
 
-    startLoop() {
-      const render = (now) => {
-        const anim = ANIMATIONS[this.mode] || ANIMATIONS.idle;
-        const frameInterval = 1000 / anim.fps;
+    loop(timestamp) {
+      if (!this.canvas || !this.ctx) return;
 
-        if (!this.lastFrameTime) this.lastFrameTime = now;
-        if (now - this.lastFrameTime >= frameInterval) {
-          this.frameIndex = (this.frameIndex + 1) % anim.frames.length;
-          this.lastFrameTime = now;
-        }
+      const seq = this.animations[this.mode] || this.animations.idle;
+      const interval =
+        this.mode === "speaking" ? 110 : this.mode === "excited" ? 95 : this.frameInterval;
 
-        this.t += this.mode === "speaking" ? 0.14 : 0.05;
-        this.draw(anim);
-        requestAnimationFrame(render);
-      };
-      requestAnimationFrame(render);
-    }
-
-    draw(anim) {
-      if (!this.ctx || !this.canvas) return;
-      const { width: w, height: h } = this.canvas;
-      const ctx = this.ctx;
-      ctx.clearRect(0, 0, w, h);
-
-      if (this.sheetReady && !this.sheetFailed) {
-        const cellW = this.cleanSheet.width / COLS;
-        const cellH = this.cleanSheet.height / ROWS;
-        const col = anim.frames[this.frameIndex] % COLS;
-        const row = anim.row % ROWS;
-
-        const bobY = Math.sin(this.t) * (this.mode === "excited" ? 6 : 2.5);
-        const pad = 10;
-        const scale = Math.min((w - pad * 2) / cellW, (h - pad * 2) / cellH);
-        const drawW = cellW * scale;
-        const drawH = cellH * scale;
-        const dx = (w - drawW) / 2;
-        const dy = (h - drawH) / 2 + bobY;
-
-        ctx.drawImage(
-          this.cleanSheet,
-          col * cellW,
-          row * cellH,
-          cellW,
-          cellH,
-          dx,
-          dy,
-          drawW,
-          drawH
-        );
-        return;
+      if (timestamp - this.lastTick >= interval) {
+        this.lastTick = timestamp;
+        this.frameIndex = (this.frameIndex + 1) % seq.length;
       }
 
-      // 画像未読み込み時のフォールバック
-      ctx.save();
-      ctx.translate(w / 2, h / 2 + Math.sin(this.t) * 4);
-      ctx.fillStyle = "#d93829";
-      ctx.beginPath();
-      ctx.ellipse(0, 0, 44, 62, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
+      const w = this.canvas.width;
+      const h = this.canvas.height;
+      this.ctx.clearRect(0, 0, w, h);
+
+      const source = this.processedCanvas || this.image;
+      const srcW = this.image.naturalWidth || this.image.width;
+      const srcH = this.image.naturalHeight || this.image.height;
+
+      if (this.loaded && source && srcW > 0 && srcH > 0) {
+        const frame = seq[this.frameIndex] % (this.cols * this.rows);
+        const col = frame % this.cols;
+        const row = Math.floor(frame / this.cols);
+        const fw = srcW / this.cols;
+        const fh = srcH / this.rows;
+
+        const bob =
+          this.mode === "speaking"
+            ? Math.sin(timestamp / 90) * 6
+            : this.mode === "excited"
+            ? Math.abs(Math.sin(timestamp / 110)) * -10
+            : Math.sin(timestamp / 420) * 4;
+
+        const scale = Math.min((w * 0.86) / fw, (h * 0.86) / fh);
+        const dw = fw * scale;
+        const dh = fh * scale;
+        const dx = (w - dw) / 2;
+        const dy = (h - dh) / 2 + bob;
+
+        this.ctx.drawImage(source, col * fw, row * fh, fw, fh, dx, dy, dw, dh);
+      } else {
+        this.ctx.fillStyle = "rgba(240, 184, 90, 0.85)";
+        this.ctx.beginPath();
+        this.ctx.arc(w / 2, h / 2, 48, 0, Math.PI * 2);
+        this.ctx.fill();
+      }
+
+      requestAnimationFrame(this.loop);
     }
   }
 
