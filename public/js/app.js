@@ -15,6 +15,7 @@
   let recognition = null;
   let excitedTimer = null;
   let audioUnlocked = false;
+  let locateInFlight = null;
 
   function escapeHtml(str) {
     return String(str ?? "")
@@ -138,17 +139,24 @@
       .join("");
   }
 
-  function speak(text) {
+  function speak(text, options = {}) {
+    const cancelPrevious = options.cancelPrevious !== false;
+    const onDone = typeof options.onDone === "function" ? options.onDone : null;
+
     if (!state.autoSpeak || !("speechSynthesis" in window)) {
       if (!state.isSpeaking) sprite.setMode("idle");
+      if (onDone) onDone();
       return;
     }
 
     try {
-      window.speechSynthesis.cancel();
+      if (cancelPrevious) {
+        window.speechSynthesis.cancel();
+      }
       const cleaned = String(text || "").replace(/[・[\]]/g, " ").trim();
       if (!cleaned) {
         sprite.setMode("idle");
+        if (onDone) onDone();
         return;
       }
 
@@ -164,12 +172,33 @@
       utter.onend = utter.onerror = () => {
         state.isSpeaking = false;
         sprite.setMode("idle");
+        if (onDone) onDone();
       };
       window.speechSynthesis.speak(utter);
     } catch {
       state.isSpeaking = false;
       sprite.setMode("idle");
+      if (onDone) onDone();
     }
+  }
+
+  function reacquireCoords(forceHighAccuracy = false) {
+    if (locateInFlight) return locateInFlight;
+    const badge = $("statusBadge");
+    if (badge) badge.textContent = "GPS再取得中…";
+
+    locateInFlight = window.KoiApi
+      .getCurrentCoords({
+        forceHighAccuracy,
+        onError: (msg) => {
+          if (badge) badge.textContent = msg;
+        },
+      })
+      .finally(() => {
+        locateInFlight = null;
+      });
+
+    return locateInFlight;
   }
 
   async function refreshLocationAndSpotsManual() {
@@ -178,13 +207,7 @@
     if (badge) badge.textContent = "現在地を更新中…";
     sprite.setMode("thinking");
 
-    const coords = await window.KoiApi.getCurrentCoords({
-      forceHighAccuracy: true,
-      onError: (msg) => {
-        if (badge) badge.textContent = msg;
-      },
-    });
-
+    const coords = await reacquireCoords(true);
     if (!coords) {
       sprite.setMode("idle");
       return;
@@ -213,25 +236,29 @@
     sprite.setMode("thinking");
 
     const categories = detectRequestedCategories(trimmed);
-    let coords = null;
-    let spots = [];
+    let coords = state.coords || null;
+    let spots =
+      categories.length > 0
+        ? state.spots.filter((s) => categories.includes(s.category))
+        : [];
 
-    if (categories.length > 0) {
-      if (badge) badge.textContent = "位置確認中…";
-      coords = await window.KoiApi.getCurrentCoords({
-        forceHighAccuracy: false,
-        onError: (msg) => {
-          if (badge) badge.textContent = msg;
-        },
-      });
+    const needsReacquire = categories.length > 0 && (!coords || spots.length === 0);
 
+    if (needsReacquire) {
+      const notice = "うむ、話しかけると今調べておるぞ。GPSを確かめておるゆえ、しばし待て。";
+      if ($("koiReply")) $("koiReply").textContent = notice;
+      if (badge) badge.textContent = "GPS再取得＆検索中…";
+      speak(notice, { cancelPrevious: true });
+
+      coords = await reacquireCoords(false);
       if (coords) {
-        if (badge) badge.textContent = "指定カテゴリを検索中…";
         try {
           const fetched = await window.KoiApi.fetchNearbySpots(coords, categories);
           spots = fetched.filter((s) => categories.includes(s.category));
-          state.spots = spots;
-          renderSpots();
+          if (spots.length > 0) {
+            state.spots = spots;
+            renderSpots();
+          }
         } catch (err) {
           console.warn("targeted places fetch failed:", err);
         }
@@ -265,7 +292,7 @@
       }
 
       sprite.setMode(replySpots.length > 0 ? "excited" : "speaking");
-      speak(reply);
+      speak(reply, { cancelPrevious: true });
 
       if (!state.autoSpeak || !("speechSynthesis" in window)) {
         excitedTimer = setTimeout(() => {
@@ -411,13 +438,7 @@
       });
     });
 
-    const initialCoords = await window.KoiApi.getCurrentCoords({
-      forceHighAccuracy: false,
-      onError: (msg) => {
-        if (badge) badge.textContent = msg;
-      },
-    });
-
+    const initialCoords = await reacquireCoords(false);
     if (badge) {
       badge.textContent = initialCoords
         ? "現在地OK（話しかけると検索）"
