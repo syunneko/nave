@@ -18,6 +18,14 @@ interface ChatTurn {
   text: string;
 }
 
+const VALID_CATEGORIES = new Set<SpotCategory>([
+  "station",
+  "bus",
+  "food",
+  "shop",
+  "facility",
+]);
+
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 
@@ -162,6 +170,23 @@ async function fetchNearbySpots(lat: number, lon: number, radiusMeters = 900): P
   throw lastError instanceof Error ? lastError : new Error("All Overpass mirrors failed");
 }
 
+function parseCategories(input: unknown): SpotCategory[] {
+  const rawList = Array.isArray(input)
+    ? input
+    : typeof input === "string"
+    ? input.split(",")
+    : [];
+
+  const result: SpotCategory[] = [];
+  for (const item of rawList) {
+    const cat = String(item || "").trim() as SpotCategory;
+    if (VALID_CATEGORIES.has(cat) && !result.includes(cat)) {
+      result.push(cat);
+    }
+  }
+  return result;
+}
+
 function buildGeminiHeaders(apiKey: string): Record<string, string> {
   return {
     "Content-Type": "application/json",
@@ -183,6 +208,7 @@ async function callGeminiDirect(
     "あなたは『Koi Navi』の威厳ある長老の錦鯉じゃ。",
     "語尾は「〜じゃ」「〜ぞ」「〜うむ」など落ち着いた長老口調にしつつ、簡潔で分かりやすく案内せよ。",
     "特定の店種に決め打ちせず、渡された周辺候補から質問に合う店や施設（駅・バス停・ハンバーガーや飲食・買い物・施設）を優先して教えること。",
+    "周辺候補が空の場合は、無理に店名を捏造せず、必要なときだけ尋ねるよう促すこと。",
   ].join("\n");
 
   const contextNote = coords
@@ -192,7 +218,7 @@ async function callGeminiDirect(
               .slice(0, 12)
               .map((s) => `${s.name}(${s.categoryLabel}, 約${s.distanceMeters}m)`)
               .join(" / ")
-          : "なし"
+          : "なし（今回の質問では未検索）"
       }`
     : "現在地: 未取得";
 
@@ -279,7 +305,7 @@ function buildFallbackReply(message: string, spots: SpotItem[]): string {
 
   const picks = (filtered.length > 0 ? filtered : spots).slice(0, 5);
   if (picks.length === 0) {
-    return "うむ、今のところ周辺の手がかりが見当たらぬ。少し待ってから再度ためすのじゃ。";
+    return "うむ、今のところ周辺の手がかりが見当たらぬ。駅やハンバーガー屋など、知りたいものを告げてみるのじゃ。";
   }
 
   const summary = picks
@@ -304,6 +330,7 @@ app.get("/api/places", async (req: Request, res: Response) => {
   const lat = Number(req.query.lat);
   const lon = Number(req.query.lon);
   const radius = Math.min(Math.max(Number(req.query.radius) || 900, 200), 3000);
+  const categories = parseCategories(req.query.categories);
 
   if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
     return res.status(400).json({ error: "lat and lon are required" });
@@ -312,9 +339,11 @@ app.get("/api/places", async (req: Request, res: Response) => {
   const radii = radius === 900 ? [900, 500] : [radius];
   for (const r of radii) {
     try {
-      const spots = await fetchNearbySpots(lat, lon, r);
+      const all = await fetchNearbySpots(lat, lon, r);
+      const spots =
+        categories.length > 0 ? all.filter((s) => categories.includes(s.category)) : all;
       if (spots.length > 0 || r === radii[radii.length - 1]) {
-        return res.json({ spots, radius: r, degraded: false });
+        return res.json({ spots, radius: r, categories, degraded: false });
       }
     } catch (err) {
       console.warn(`[/api/places] radius=${r} failed:`, err);
@@ -324,6 +353,7 @@ app.get("/api/places", async (req: Request, res: Response) => {
   return res.json({
     spots: [],
     radius,
+    categories,
     degraded: true,
     warning: "Overpass API temporarily unavailable",
   });
@@ -334,6 +364,8 @@ app.post("/api/chat", async (req: Request, res: Response) => {
     message?: string;
     history?: ChatTurn[];
     coords?: { lat?: number; lon?: number } | null;
+    categories?: unknown;
+    spots?: SpotItem[];
   };
 
   const message = String(body.message || "").trim();
@@ -350,10 +382,13 @@ app.post("/api/chat", async (req: Request, res: Response) => {
       ? { lat: body.coords.lat, lon: body.coords.lon }
       : null;
 
-  let spots: SpotItem[] = [];
-  if (coords) {
+  const requestedCategories = parseCategories(body.categories);
+  let spots: SpotItem[] = Array.isArray(body.spots) ? body.spots : [];
+
+  if (spots.length === 0 && coords && requestedCategories.length > 0) {
     try {
-      spots = await fetchNearbySpots(coords.lat, coords.lon, 900);
+      const fetched = await fetchNearbySpots(coords.lat, coords.lon, 900);
+      spots = fetched.filter((s) => requestedCategories.includes(s.category));
     } catch {
       spots = [];
     }
