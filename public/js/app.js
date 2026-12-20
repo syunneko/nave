@@ -15,8 +15,6 @@
   let recognition = null;
   let excitedTimer = null;
   let audioUnlocked = false;
-  let cachedCoords = null;
-  let cachedCoordsAt = 0;
 
   function escapeHtml(str) {
     return String(str ?? "")
@@ -114,39 +112,6 @@
     return Array.from(cats);
   }
 
-  function getFastCoords(forceHighAccuracy = false) {
-    if (!forceHighAccuracy && cachedCoords && Date.now() - cachedCoordsAt < 120000) {
-      return Promise.resolve(cachedCoords);
-    }
-
-    if (!("geolocation" in navigator)) {
-      return Promise.resolve(state.coords || null);
-    }
-
-    return new Promise((resolve) => {
-      navigator.geolocation.getCurrentPosition(
-        (pos) => {
-          const next = {
-            lat: pos.coords.latitude,
-            lon: pos.coords.longitude,
-          };
-          cachedCoords = next;
-          cachedCoordsAt = Date.now();
-          state.coords = next;
-          resolve(next);
-        },
-        () => {
-          resolve(cachedCoords || state.coords || null);
-        },
-        {
-          enableHighAccuracy: forceHighAccuracy,
-          timeout: forceHighAccuracy ? 8000 : 3500,
-          maximumAge: forceHighAccuracy ? 0 : 120000,
-        }
-      );
-    });
-  }
-
   function renderSpots() {
     const list = $("spotsList");
     if (!list) return;
@@ -207,16 +172,20 @@
     }
   }
 
-  // 📍ボタン押下時のみ現在地＋全カテゴリを取得
   async function refreshLocationAndSpotsManual() {
     clearExcitedTimer();
     const badge = $("statusBadge");
     if (badge) badge.textContent = "現在地を更新中…";
     sprite.setMode("thinking");
 
-    const coords = await getFastCoords(true);
+    const coords = await window.KoiApi.getCurrentCoords({
+      forceHighAccuracy: true,
+      onError: (msg) => {
+        if (badge) badge.textContent = msg;
+      },
+    });
+
     if (!coords) {
-      if (badge) badge.textContent = "位置情報なし（許可を確認）";
       sprite.setMode("idle");
       return;
     }
@@ -249,13 +218,18 @@
 
     if (categories.length > 0) {
       if (badge) badge.textContent = "位置確認中…";
-      coords = await getFastCoords(false);
+      coords = await window.KoiApi.getCurrentCoords({
+        forceHighAccuracy: false,
+        onError: (msg) => {
+          if (badge) badge.textContent = msg;
+        },
+      });
 
       if (coords) {
         if (badge) badge.textContent = "指定カテゴリを検索中…";
         try {
-          const allOrFiltered = await window.KoiApi.fetchNearbySpots(coords, categories);
-          spots = allOrFiltered.filter((s) => categories.includes(s.category));
+          const fetched = await window.KoiApi.fetchNearbySpots(coords, categories);
+          spots = fetched.filter((s) => categories.includes(s.category));
           state.spots = spots;
           renderSpots();
         } catch (err) {
