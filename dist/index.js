@@ -61,6 +61,7 @@ const OVERPASS_ENDPOINTS = [
     "https://overpass.private.coffee/api/interpreter",
 ];
 const placesCache = new Map();
+const tileCache = new Map();
 app.use(express_1.default.json({ limit: "1mb" }));
 app.use(express_1.default.static(path_1.default.join(process.cwd(), "public")));
 function calcDistanceMeters(lat1, lon1, lat2, lon2) {
@@ -314,6 +315,7 @@ app.get("/api/health", (_req, res) => {
         startsWithAQ: GEMINI_API_KEY.startsWith("AQ."),
         authHeader: "x-goog-api-key",
         cacheEntries: placesCache.size,
+        tileCacheEntries: tileCache.size,
     });
 });
 app.get("/api/places", async (req, res) => {
@@ -378,6 +380,60 @@ app.get("/api/route", async (req, res) => {
         console.warn("[/api/route] failed:", err);
         return res.status(502).json({ error: "route service unavailable" });
     }
+});
+app.get("/api/tile/:z/:x/:y.png", async (req, res) => {
+    const z = Number(req.params.z);
+    const x = Number(req.params.x);
+    const y = Number(req.params.y);
+    if (!Number.isInteger(z) ||
+        !Number.isInteger(x) ||
+        !Number.isInteger(y) ||
+        z < 0 ||
+        z > 19) {
+        return res.status(400).send("invalid tile");
+    }
+    const key = `${z}/${x}/${y}`;
+    const cached = tileCache.get(key);
+    if (cached && cached.expiresAt > Date.now()) {
+        res.setHeader("Content-Type", "image/png");
+        res.setHeader("Cache-Control", "public, max-age=86400");
+        return res.send(cached.buf);
+    }
+    const mirrors = [
+        `https://tile.openstreetmap.org/${z}/${x}/${y}.png`,
+        `https://a.tile.openstreetmap.org/${z}/${x}/${y}.png`,
+        `https://b.tile.openstreetmap.org/${z}/${x}/${y}.png`,
+    ];
+    for (const url of mirrors) {
+        try {
+            const r = await fetch(url, {
+                headers: {
+                    "User-Agent": "KoiNavi/1.0 (Render)",
+                    Accept: "image/png,image/*;q=0.8,*/*;q=0.5",
+                },
+                signal: AbortSignal.timeout(6000),
+            });
+            if (!r.ok)
+                continue;
+            const arr = await r.arrayBuffer();
+            const buf = Buffer.from(arr);
+            if (buf.length < 200)
+                continue;
+            tileCache.set(key, { expiresAt: Date.now() + 24 * 60 * 60 * 1000, buf });
+            if (tileCache.size > 300) {
+                const oldestKey = tileCache.keys().next().value;
+                if (oldestKey)
+                    tileCache.delete(oldestKey);
+            }
+            res.setHeader("Content-Type", "image/png");
+            res.setHeader("Cache-Control", "public, max-age=86400");
+            return res.send(buf);
+        }
+        catch {
+            // 次ミラーへ
+        }
+    }
+    return res.status(502).send("tile unavailable");
 });
 app.post("/api/chat", async (req, res) => {
     const body = (req.body || {});
