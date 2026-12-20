@@ -86,6 +86,38 @@
     $("spotsBackdrop")?.classList.add("is-open");
   }
 
+  function closeMapModal() {
+    $("mapPanel")?.classList.remove("is-open");
+    $("mapBackdrop")?.classList.remove("is-open");
+  }
+
+  function detectGoIntent(message) {
+    const m = String(message || "").toLowerCase();
+    return (
+      m.includes("行きたい") ||
+      m.includes("向かう") ||
+      m.includes("案内") ||
+      m.includes("ルート") ||
+      m.includes("そこへ") ||
+      m.includes("そこまで")
+    );
+  }
+
+  function pickDestinationSpot(message) {
+    const candidates =
+      Array.isArray(state.lastSpokenSpots) && state.lastSpokenSpots.length > 0
+        ? state.lastSpokenSpots
+        : state.spots || [];
+    if (candidates.length === 0) return null;
+
+    const m = String(message || "").toLowerCase();
+    if (m.includes("2つ目") || m.includes("ふたつめ") || m.includes("もう一方")) {
+      return candidates[1] || candidates[0];
+    }
+    const matched = candidates.find((s) => m.includes(String(s.name || "").toLowerCase()));
+    return matched || candidates[0];
+  }
+
   function detectFoodKeywords(message) {
     const m = String(message || "").toLowerCase();
     const matched = [];
@@ -289,6 +321,135 @@
     }
   }
 
+  function drawRouteCanvas(fromCoords, spot, routeCoords) {
+    const canvas = $("routeCanvas");
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    const w = canvas.width;
+    const h = canvas.height;
+    ctx.clearRect(0, 0, w, h);
+
+    const points =
+      Array.isArray(routeCoords) && routeCoords.length > 1
+        ? routeCoords
+        : [
+            [fromCoords.lat, fromCoords.lon],
+            [spot.lat, spot.lon],
+          ];
+
+    let minLat = Infinity;
+    let maxLat = -Infinity;
+    let minLon = Infinity;
+    let maxLon = -Infinity;
+    for (const [lat, lon] of points) {
+      if (lat < minLat) minLat = lat;
+      if (lat > maxLat) maxLat = lat;
+      if (lon < minLon) minLon = lon;
+      if (lon > maxLon) maxLon = lon;
+    }
+
+    const pad = 48;
+    const spanLat = Math.max(maxLat - minLat, 0.002);
+    const spanLon = Math.max(maxLon - minLon, 0.002);
+
+    const toXY = (lat, lon) => {
+      const x = pad + ((lon - minLon) / spanLon) * (w - pad * 2);
+      const y = h - pad - ((lat - minLat) / spanLat) * (h - pad * 2);
+      return [x, y];
+    };
+
+    ctx.strokeStyle = "rgba(255,255,255,0.06)";
+    ctx.lineWidth = 1;
+    for (let x = 0; x <= w; x += 40) {
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, h);
+      ctx.stroke();
+    }
+    for (let y = 0; y <= h; y += 40) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(w, y);
+      ctx.stroke();
+    }
+
+    ctx.strokeStyle = "#f0b85a";
+    ctx.lineWidth = 5;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    points.forEach(([lat, lon], idx) => {
+      const [x, y] = toXY(lat, lon);
+      if (idx === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+
+    const [sx, sy] = toXY(fromCoords.lat, fromCoords.lon);
+    ctx.fillStyle = "#38bdf8";
+    ctx.beginPath();
+    ctx.arc(sx, sy, 9, 0, Math.PI * 2);
+    ctx.fill();
+
+    const [dx, dy] = toXY(spot.lat, spot.lon);
+    ctx.fillStyle = "#e04636";
+    ctx.beginPath();
+    ctx.arc(dx, dy, 11, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = "#f3f5fa";
+    ctx.font = "bold 14px sans-serif";
+    ctx.fillText("現在地", Math.max(8, sx - 20), Math.min(h - 10, sy + 24));
+    ctx.fillText(spot.name, Math.max(8, dx - 28), Math.max(20, dy - 16));
+  }
+
+  async function openGuideMapForMessage(message) {
+    const dest = pickDestinationSpot(message);
+    if (!dest) {
+      const msg = "うむ、まだ行き先が決まっておらぬ。先に駅やお店を尋ねてみるのじゃ。";
+      if ($("koiReply")) $("koiReply").textContent = msg;
+      speak(msg, { cancelPrevious: true });
+      return;
+    }
+
+    const fromCoords = state.coords || (await reacquireCoords(false));
+    if (!fromCoords) {
+      const msg = "うむ、現在地が取れぬゆえ地図を出せぬ。位置情報を確かめておくれ。";
+      if ($("koiReply")) $("koiReply").textContent = msg;
+      speak(msg, { cancelPrevious: true });
+      return;
+    }
+
+    $("mapPanel")?.classList.add("is-open");
+    $("mapBackdrop")?.classList.add("is-open");
+    if ($("mapTitle")) $("mapTitle").textContent = `案内マップ：${dest.name}`;
+    if ($("mapMeta")) $("mapMeta").textContent = "ルートを計算中…";
+
+    let distanceMeters = Number(dest.distanceMeters) || 0;
+    let durationMinutes = Math.max(1, Math.round(distanceMeters / 80));
+    let routeCoords = null;
+
+    try {
+      const route = await window.KoiApi.fetchRoute(fromCoords, { lat: dest.lat, lon: dest.lon });
+      distanceMeters = route.distanceMeters || distanceMeters;
+      durationMinutes = Math.max(1, Math.round((route.durationSeconds || 60) / 60));
+      routeCoords = route.coords;
+    } catch {
+      // 直線フォールバック
+    }
+
+    if ($("mapMeta")) {
+      $("mapMeta").textContent = `${dest.name}（${dest.categoryLabel}）・約${distanceMeters}m・徒歩約${durationMinutes}分`;
+    }
+    drawRouteCanvas(fromCoords, dest, routeCoords);
+
+    const reply = `うむ、${dest.name}までは約${distanceMeters}メートル、徒歩でおよそ${durationMinutes}分じゃ。地図を示したぞ。`;
+    if ($("koiReply")) $("koiReply").textContent = reply;
+    sprite.setMode("excited");
+    speak(reply, { cancelPrevious: true });
+  }
+
   async function askKoi(message) {
     const trimmed = String(message || "").trim();
     if (!trimmed) return;
@@ -297,6 +458,11 @@
     const badge = $("statusBadge");
     if ($("userBubble")) $("userBubble").textContent = trimmed;
     sprite.setMode("thinking");
+
+    if (detectGoIntent(trimmed)) {
+      await openGuideMapForMessage(trimmed);
+      return;
+    }
 
     const categories = detectRequestedCategories(trimmed);
     let coords = state.coords || null;
@@ -354,6 +520,7 @@
         Array.isArray(data.spokenSpots) && data.spokenSpots.length > 0
           ? data.spokenSpots
           : speakSpots;
+      state.lastSpokenSpots = replySpoken;
 
       const reply = data.reply || "うむ、応答が空じゃった。";
       if ($("koiReply")) $("koiReply").textContent = reply;
@@ -477,6 +644,9 @@
     $("toggleSpotsBtn")?.addEventListener("click", openSpotsDrawer);
     $("closeSpotsBtn")?.addEventListener("click", closeSpotsDrawer);
     $("spotsBackdrop")?.addEventListener("click", closeSpotsDrawer);
+
+    $("closeMapBtn")?.addEventListener("click", closeMapModal);
+    $("mapBackdrop")?.addEventListener("click", closeMapModal);
 
     $("sendBtn")?.addEventListener("click", submitInput);
     $("chatInput")?.addEventListener("keydown", (e) => {

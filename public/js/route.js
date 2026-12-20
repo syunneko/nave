@@ -137,6 +137,20 @@
     return Array.isArray(data.spots) ? data.spots : [];
   }
 
+  async function fetchRoute(fromCoords, toCoords) {
+    const params = new URLSearchParams({
+      fromLat: String(fromCoords.lat),
+      fromLon: String(fromCoords.lon),
+      toLat: String(toCoords.lat),
+      toLon: String(toCoords.lon),
+    });
+    const res = await fetch(`/api/route?${params.toString()}`);
+    if (!res.ok) {
+      throw new Error(`route HTTP ${res.status}`);
+    }
+    return res.json();
+  }
+
   async function sendKoiChat(message, extra = {}) {
     const state = window.KoiState;
     const payload = {
@@ -163,6 +177,7 @@
   window.KoiApi = {
     getCurrentCoords,
     fetchNearbySpots,
+    fetchRoute,
     sendKoiChat,
   };
 })();
