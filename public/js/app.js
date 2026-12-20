@@ -16,6 +16,8 @@
         cols: 8,
         rows: 4,
         transparentBlack: false,
+        scaleRatio: 0.98,
+        animations: null,
         pitch: 0.85,
         rate: 0.98,
         greeting: "うむ、よく来たな。",
@@ -31,6 +33,8 @@
     cols: initialProfile.cols,
     rows: initialProfile.rows,
     transparentBlack: initialProfile.transparentBlack,
+    scaleRatio: initialProfile.scaleRatio,
+    animations: initialProfile.animations,
     onStatus: (msg) => {
       const badge = $("statusBadge");
       if (badge && msg.includes("失敗")) {
@@ -159,6 +163,8 @@
       cols: profile.cols,
       rows: profile.rows,
       transparentBlack: profile.transparentBlack,
+      scaleRatio: profile.scaleRatio,
+      animations: profile.animations,
     });
 
     if (announce) {
