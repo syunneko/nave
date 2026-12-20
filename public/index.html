@@ -28,14 +28,13 @@
         </div>
 
         <div class="dialogue-overlay">
-          <div id="userBubble" class="user-bubble">「近くの駅は？」「近くのハンバーガー屋は？」など話しかけてみよ</div>
+          <div id="userBubble" class="user-bubble">「近くの駅は？」「うどん屋ある？」「そこへ行きたい」など話しかけてみよ</div>
           <div class="koi-bubble">
             <div class="koi-name-tag">長老・錦鯉</div>
             <p id="koiReply">うむ、よく来たな。下のボタンを押して話しかけるか、文字で尋ねるがよいぞ。</p>
           </div>
         </div>
 
-        <!-- 押しやすい主役ボタン：押して話しかける -->
         <div class="voice-cta-row">
           <button id="micBtn" class="voice-cta-btn" type="button" aria-label="ボタンを押して話しかける">
             🎙️ 押して話しかける
@@ -49,16 +48,16 @@
         <div class="quick-chips" aria-label="よく使う質問">
           <button class="chip" type="button" data-prompt="近くの駅は？">🚉 近くの駅</button>
           <button class="chip" type="button" data-prompt="近くのハンバーガー屋は？">🍔 ハンバーガー屋</button>
-          <button class="chip" type="button" data-prompt="近くのバス停は？">🚌 バス停</button>
-          <button class="chip" type="button" data-prompt="近くで食べられるお店は？">🍽️ 飲食</button>
-          <button class="chip" type="button" data-prompt="近くの買い物できるお店は？">🛍️ 買い物</button>
+          <button class="chip" type="button" data-prompt="近くのうどんやそばは？">🍜 うどん・そば</button>
+          <button class="chip" type="button" data-prompt="近くのコーヒー店は？">☕ コーヒー</button>
+          <button class="chip" type="button" data-prompt="そこへ行きたい">🧭 そこへ行く</button>
         </div>
 
         <div class="input-dock">
           <input
             id="chatInput"
             type="text"
-            placeholder="例：近くの駅は？ / 近くのハンバーガー屋は？"
+            placeholder="例：近くの駅は？ / うどん屋ある？ / そこへ行きたい"
             autocomplete="off"
           />
           <button id="sendBtn" class="send-btn" type="button" aria-label="送信">送信</button>
@@ -81,13 +80,23 @@
         </div>
 
         <ul id="spotsList" class="spots-list">
-          <li class="spot-item"><span class="spot-meta">位置情報を取得しています…</span></li>
+          <li class="spot-item"><span class="spot-meta">まだ検索されていません（話しかけるか📍で取得）</span></li>
         </ul>
       </aside>
     </main>
   </div>
 
   <div id="spotsBackdrop" class="spots-backdrop"></div>
+
+  <div id="mapBackdrop" class="map-backdrop"></div>
+  <section id="mapPanel" class="map-panel" aria-label="案内マップ">
+    <div class="map-panel-header">
+      <h2 id="mapTitle">案内マップ</h2>
+      <button id="closeMapBtn" class="close-spots-btn" type="button">閉じる</button>
+    </div>
+    <p id="mapMeta" class="map-meta">目的地を選択してください</p>
+    <canvas id="routeCanvas" width="640" height="420"></canvas>
+  </section>
 
   <script src="./js/state.js"></script>
   <script src="./js/route.js"></script>

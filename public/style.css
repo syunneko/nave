@@ -188,7 +188,6 @@ body {
   line-height: 1.6;
 }
 
-/* 主役：押して話しかける行 */
 .voice-cta-row {
   display: flex;
   align-items: center;
@@ -386,6 +385,65 @@ body {
 
 .spots-backdrop {
   display: none;
+}
+
+/* 案内マップ */
+.map-backdrop {
+  display: none;
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.65);
+  z-index: 50;
+}
+
+.map-backdrop.is-open {
+  display: block;
+}
+
+.map-panel {
+  display: none;
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: min(92vw, 680px);
+  max-height: 85dvh;
+  background: #101522;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  padding: 14px;
+  z-index: 60;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.map-panel.is-open {
+  display: flex;
+}
+
+.map-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.map-panel-header h2 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.map-meta {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+#routeCanvas {
+  width: 100%;
+  height: auto;
+  border-radius: 12px;
+  background: #0b101b;
+  border: 1px solid rgba(255, 255, 255, 0.08);
 }
 
 @media (max-width: 820px) {
