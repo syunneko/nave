@@ -17,8 +17,17 @@
 
   let recognition = null;
   let excitedTimer = null;
+  let speakTimer = null;
   let audioUnlocked = false;
   let locateInFlight = null;
+
+  // 読み上げ・質問の重複防止用
+  let speechSeq = 0;
+  let lastSpokenText = "";
+  let lastSpokenAt = 0;
+  let lastQueryText = "";
+  let lastQueryAt = 0;
+  let askingInFlight = false;
 
   const FOOD_KEYWORD_GROUPS = [
     { terms: ["うどん", "udon"], label: "うどん" },
@@ -47,6 +56,13 @@
     if (excitedTimer) {
       clearTimeout(excitedTimer);
       excitedTimer = null;
+    }
+  }
+
+  function clearSpeakTimer() {
+    if (speakTimer) {
+      clearTimeout(speakTimer);
+      speakTimer = null;
     }
   }
 
@@ -234,9 +250,30 @@
       .trim();
   }
 
+  function stopSpeech() {
+    clearSpeakTimer();
+    speechSeq += 1;
+    state.isSpeaking = false;
+    if ("speechSynthesis" in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // ignore
+      }
+    }
+  }
+
   function speak(text, options = {}) {
     const cancelPrevious = options.cancelPrevious !== false;
+    const dedupMs = typeof options.dedupMs === "number" ? options.dedupMs : 3500;
     const onDone = typeof options.onDone === "function" ? options.onDone : null;
+
+    const cleaned = formatSpeechText(text);
+    if (!cleaned) {
+      sprite.setMode("idle");
+      if (onDone) onDone();
+      return;
+    }
 
     if (!state.autoSpeak || !("speechSynthesis" in window)) {
       if (!state.isSpeaking) sprite.setMode("idle");
@@ -244,36 +281,60 @@
       return;
     }
 
-    try {
-      if (cancelPrevious) {
-        window.speechSynthesis.cancel();
-      }
-      const cleaned = formatSpeechText(text);
-      if (!cleaned) {
-        sprite.setMode("idle");
-        if (onDone) onDone();
-        return;
-      }
+    const now = Date.now();
+    if (cleaned === lastSpokenText && now - lastSpokenAt < dedupMs) {
+      if (onDone) onDone();
+      return;
+    }
 
-      const utter = new SpeechSynthesisUtterance(cleaned);
-      utter.lang = "ja-JP";
-      utter.pitch = 0.85;
-      utter.rate = 0.98;
-      utter.onstart = () => {
-        clearExcitedTimer();
-        state.isSpeaking = true;
-        sprite.setMode("speaking");
-      };
-      utter.onend = utter.onerror = () => {
+    clearSpeakTimer();
+    const mySeq = ++speechSeq;
+    lastSpokenText = cleaned;
+    lastSpokenAt = now;
+
+    const startUtterance = () => {
+      if (mySeq !== speechSeq) return;
+      try {
+        const utter = new SpeechSynthesisUtterance(cleaned);
+        utter.lang = "ja-JP";
+        utter.pitch = 0.85;
+        utter.rate = 0.98;
+        utter.onstart = () => {
+          if (mySeq !== speechSeq) return;
+          clearExcitedTimer();
+          state.isSpeaking = true;
+          sprite.setMode("speaking");
+        };
+        utter.onend = () => {
+          if (mySeq !== speechSeq) return;
+          state.isSpeaking = false;
+          sprite.setMode("idle");
+          if (onDone) onDone();
+        };
+        utter.onerror = () => {
+          if (mySeq !== speechSeq) return;
+          state.isSpeaking = false;
+          sprite.setMode("idle");
+          if (onDone) onDone();
+        };
+        window.speechSynthesis.speak(utter);
+      } catch {
+        if (mySeq !== speechSeq) return;
         state.isSpeaking = false;
         sprite.setMode("idle");
         if (onDone) onDone();
-      };
-      window.speechSynthesis.speak(utter);
+      }
+    };
+
+    try {
+      if (cancelPrevious) {
+        window.speechSynthesis.cancel();
+        speakTimer = setTimeout(startUtterance, 65);
+      } else {
+        startUtterance();
+      }
     } catch {
-      state.isSpeaking = false;
-      sprite.setMode("idle");
-      if (onDone) onDone();
+      startUtterance();
     }
   }
 
@@ -447,106 +508,118 @@
     const reply = `うむ、${dest.name}までは約${distanceMeters}メートル、徒歩でおよそ${durationMinutes}分じゃ。地図を示したぞ。`;
     if ($("koiReply")) $("koiReply").textContent = reply;
     sprite.setMode("excited");
-    speak(reply, { cancelPrevious: true });
+    speak(reply, { cancelPrevious: true, dedupMs: 1500 });
   }
 
   async function askKoi(message) {
     const trimmed = String(message || "").trim();
     if (!trimmed) return;
 
-    clearExcitedTimer();
-    const badge = $("statusBadge");
-    if ($("userBubble")) $("userBubble").textContent = trimmed;
-    sprite.setMode("thinking");
+    const now = Date.now();
+    if (askingInFlight) return;
+    if (trimmed === lastQueryText && now - lastQueryAt < 2500) return;
 
-    if (detectGoIntent(trimmed)) {
-      await openGuideMapForMessage(trimmed);
-      return;
-    }
-
-    const categories = detectRequestedCategories(trimmed);
-    let coords = state.coords || null;
-    let panelSpots =
-      categories.length > 0
-        ? prioritizeSpotsByMessage(
-            state.spots.filter((s) => categories.includes(s.category)),
-            trimmed
-          )
-        : [];
-
-    const needsReacquire = categories.length > 0 && (!coords || panelSpots.length === 0);
-
-    if (needsReacquire) {
-      const notice = "うむ、話しかけると今調べておるぞ。GPSを確かめておるゆえ、しばし待て。";
-      if ($("koiReply")) $("koiReply").textContent = notice;
-      if (badge) badge.textContent = "GPS再取得＆検索中…";
-      speak(notice, { cancelPrevious: true });
-
-      coords = await reacquireCoords(false);
-      if (coords) {
-        try {
-          const fetched = await window.KoiApi.fetchNearbySpots(coords, categories);
-          panelSpots = prioritizeSpotsByMessage(
-            fetched.filter((s) => categories.includes(s.category)),
-            trimmed
-          );
-          if (panelSpots.length > 0) {
-            state.spots = panelSpots;
-            renderSpots();
-          }
-        } catch (err) {
-          console.warn("targeted places fetch failed:", err);
-        }
-      }
-    } else if (badge) {
-      badge.textContent = "長老が考え中…";
-    }
-
-    const speakSpots = panelSpots.slice(0, MAX_SPOKEN_SPOTS);
+    askingInFlight = true;
+    lastQueryText = trimmed;
+    lastQueryAt = now;
 
     try {
-      const data = await window.KoiApi.sendKoiChat(trimmed, {
-        coords,
-        spots: speakSpots,
-        categories,
-      });
+      clearExcitedTimer();
+      const badge = $("statusBadge");
+      if ($("userBubble")) $("userBubble").textContent = trimmed;
+      sprite.setMode("thinking");
 
-      if (Array.isArray(data.spots) && data.spots.length > 0) {
-        state.spots = data.spots;
-        renderSpots();
+      if (detectGoIntent(trimmed)) {
+        await openGuideMapForMessage(trimmed);
+        return;
       }
 
-      const replySpoken =
-        Array.isArray(data.spokenSpots) && data.spokenSpots.length > 0
-          ? data.spokenSpots
-          : speakSpots;
-      state.lastSpokenSpots = replySpoken;
+      const categories = detectRequestedCategories(trimmed);
+      let coords = state.coords || null;
+      let panelSpots =
+        categories.length > 0
+          ? prioritizeSpotsByMessage(
+              state.spots.filter((s) => categories.includes(s.category)),
+              trimmed
+            )
+          : [];
 
-      const reply = data.reply || "うむ、応答が空じゃった。";
-      if ($("koiReply")) $("koiReply").textContent = reply;
-      state.history.push(
-        { role: "user", text: trimmed },
-        { role: "model", text: reply }
-      );
-      if (badge) {
-        badge.textContent =
-          data.source === "gemini" ? "Gemini応答" : "周辺データ案内（フォールバック）";
+      const needsReacquire = categories.length > 0 && (!coords || panelSpots.length === 0);
+
+      if (needsReacquire) {
+        const notice = "うむ、話しかけると今調べておるぞ。GPSを確かめておるゆえ、しばし待て。";
+        if ($("koiReply")) $("koiReply").textContent = notice;
+        if (badge) badge.textContent = "GPS再取得＆検索中…";
+        speak(notice, { cancelPrevious: true, dedupMs: 5000 });
+
+        coords = await reacquireCoords(false);
+        if (coords) {
+          try {
+            const fetched = await window.KoiApi.fetchNearbySpots(coords, categories);
+            panelSpots = prioritizeSpotsByMessage(
+              fetched.filter((s) => categories.includes(s.category)),
+              trimmed
+            );
+            if (panelSpots.length > 0) {
+              state.spots = panelSpots;
+              renderSpots();
+            }
+          } catch (err) {
+            console.warn("targeted places fetch failed:", err);
+          }
+        }
+      } else if (badge) {
+        badge.textContent = "長老が考え中…";
       }
 
-      sprite.setMode(replySpoken.length > 0 ? "excited" : "speaking");
-      speak(reply, { cancelPrevious: true });
+      const speakSpots = panelSpots.slice(0, MAX_SPOKEN_SPOTS);
 
-      if (!state.autoSpeak || !("speechSynthesis" in window)) {
-        excitedTimer = setTimeout(() => {
-          if (!state.isSpeaking) sprite.setMode("idle");
-        }, 1800);
+      try {
+        const data = await window.KoiApi.sendKoiChat(trimmed, {
+          coords,
+          spots: speakSpots,
+          categories,
+        });
+
+        if (Array.isArray(data.spots) && data.spots.length > 0) {
+          state.spots = data.spots;
+          renderSpots();
+        }
+
+        const replySpoken =
+          Array.isArray(data.spokenSpots) && data.spokenSpots.length > 0
+            ? data.spokenSpots
+            : speakSpots;
+        state.lastSpokenSpots = replySpoken;
+
+        const reply = data.reply || "うむ、応答が空じゃった。";
+        if ($("koiReply")) $("koiReply").textContent = reply;
+        state.history.push(
+          { role: "user", text: trimmed },
+          { role: "model", text: reply }
+        );
+        if (badge) {
+          badge.textContent =
+            data.source === "gemini" ? "Gemini応答" : "周辺データ案内（フォールバック）";
+        }
+
+        sprite.setMode(replySpoken.length > 0 ? "excited" : "speaking");
+        speak(reply, { cancelPrevious: true, dedupMs: 2500 });
+
+        if (!state.autoSpeak || !("speechSynthesis" in window)) {
+          excitedTimer = setTimeout(() => {
+            if (!state.isSpeaking) sprite.setMode("idle");
+          }, 1800);
+        }
+      } catch (err) {
+        if ($("koiReply")) {
+          $("koiReply").textContent = `すまぬ、通信に失敗したぞ: ${err.message}`;
+        }
+        if (badge) badge.textContent = "エラー";
+        sprite.setMode("idle");
       }
-    } catch (err) {
-      if ($("koiReply")) {
-        $("koiReply").textContent = `すまぬ、通信に失敗したぞ: ${err.message}`;
-      }
-      if (badge) badge.textContent = "エラー";
-      sprite.setMode("idle");
+    } finally {
+      askingInFlight = false;
     }
   }
 
@@ -570,6 +643,11 @@
     recognition.onresult = (e) => {
       const text = e.results?.[0]?.[0]?.transcript || "";
       setMicListening(false);
+      try {
+        recognition.stop();
+      } catch {
+        // ignore
+      }
       if (text) askKoi(text);
     };
 
@@ -602,10 +680,7 @@
       return;
     }
 
-    if ("speechSynthesis" in window && state.isSpeaking) {
-      window.speechSynthesis.cancel();
-      state.isSpeaking = false;
-    }
+    stopSpeech();
 
     if (state.isListening) {
       try {
@@ -660,9 +735,8 @@
 
     $("autoSpeakToggle")?.addEventListener("change", (e) => {
       state.autoSpeak = Boolean(e.target.checked);
-      if (!state.autoSpeak && "speechSynthesis" in window) {
-        window.speechSynthesis.cancel();
-        state.isSpeaking = false;
+      if (!state.autoSpeak) {
+        stopSpeech();
         sprite.setMode("idle");
       }
     });
