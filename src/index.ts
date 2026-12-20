@@ -26,6 +26,45 @@ const VALID_CATEGORIES = new Set<SpotCategory>([
   "facility",
 ]);
 
+const FOOD_KEYWORDS = [
+  "うどん",
+  "udon",
+  "そば",
+  "蕎麦",
+  "soba",
+  "コーヒー",
+  "珈琲",
+  "coffee",
+  "エスプレッソ",
+  "焙煎",
+  "ハンバーガー",
+  "バーガー",
+  "burger",
+  "ラーメン",
+  "らーめん",
+  "ramen",
+  "寿司",
+  "すし",
+  "sushi",
+  "焼肉",
+  "やきにく",
+  "yakiniku",
+  "カレー",
+  "curry",
+  "パン",
+  "ベーカリー",
+  "bakery",
+  "スイーツ",
+  "ケーキ",
+  "デザート",
+  "甘味",
+  "居酒屋",
+  "飲み屋",
+  "酒場",
+  "弁当",
+  "テイクアウト",
+];
+
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 
@@ -187,6 +226,26 @@ function parseCategories(input: unknown): SpotCategory[] {
   return result;
 }
 
+function prioritizeSpots(message: string, spots: SpotItem[]): SpotItem[] {
+  const lower = message.toLowerCase();
+  const terms = FOOD_KEYWORDS.filter((k) => lower.includes(k.toLowerCase())).map((k) =>
+    k.toLowerCase()
+  );
+  if (terms.length === 0 || spots.length === 0) return spots;
+
+  const matched: SpotItem[] = [];
+  const rest: SpotItem[] = [];
+  for (const spot of spots) {
+    const nameLower = spot.name.toLowerCase();
+    if (terms.some((t) => nameLower.includes(t))) {
+      matched.push(spot);
+    } else {
+      rest.push(spot);
+    }
+  }
+  return matched.length > 0 ? [...matched, ...rest] : spots;
+}
+
 function buildGeminiHeaders(apiKey: string): Record<string, string> {
   return {
     "Content-Type": "application/json",
@@ -207,7 +266,8 @@ async function callGeminiDirect(
   const systemInstruction = [
     "あなたは『Koi Navi』の威厳ある長老の錦鯉じゃ。",
     "語尾は「〜じゃ」「〜ぞ」「〜うむ」など落ち着いた長老口調にしつつ、簡潔で分かりやすく案内せよ。",
-    "特定の店種に決め打ちせず、渡された周辺候補から質問に合う店や施設（駅・バス停・ハンバーガーや飲食・買い物・施設）を優先して教えること。",
+    "特定の店種に決め打ちせず、渡された周辺候補から質問に合う店や施設（駅・バス停・うどん・そば・コーヒー・ハンバーガーなどの飲食・買い物・施設）を優先して教えること。",
+    "質問に具体的な料理や飲み物が含まれる場合、店名や種別が合う候補を優先し、完全一致がなければ同じ飲食候補から近い店を代替案として伝えること。",
     "周辺候補が空の場合は、無理に店名を捏造せず、必要なときだけ尋ねるよう促すこと。",
   ].join("\n");
 
@@ -282,14 +342,15 @@ function buildFallbackReply(message: string, spots: SpotItem[]): string {
   } else if (lower.includes("バス") || lower.includes("bus")) {
     filtered = spots.filter((s) => s.category === "bus");
   } else if (
-    lower.includes("ハンバーガー") ||
-    lower.includes("バーガー") ||
-    lower.includes("burger") ||
+    FOOD_KEYWORDS.some((k) => lower.includes(k.toLowerCase())) ||
     lower.includes("焼肉") ||
     lower.includes("飯") ||
     lower.includes("食べ") ||
     lower.includes("カフェ") ||
-    lower.includes("飲食")
+    lower.includes("喫茶") ||
+    lower.includes("飲食") ||
+    lower.includes("ランチ") ||
+    lower.includes("ごはん")
   ) {
     filtered = spots.filter((s) => s.category === "food");
   } else if (
@@ -303,9 +364,10 @@ function buildFallbackReply(message: string, spots: SpotItem[]): string {
     filtered = spots.filter((s) => s.category === "facility");
   }
 
-  const picks = (filtered.length > 0 ? filtered : spots).slice(0, 5);
+  const baseList = filtered.length > 0 ? filtered : spots;
+  const picks = prioritizeSpots(message, baseList).slice(0, 5);
   if (picks.length === 0) {
-    return "うむ、今のところ周辺の手がかりが見当たらぬ。駅やハンバーガー屋など、知りたいものを告げてみるのじゃ。";
+    return "うむ、今のところ周辺の手がかりが見当たらぬ。駅やうどん、そば、コーヒーなど知りたいものを告げてみるのじゃ。";
   }
 
   const summary = picks
@@ -393,6 +455,8 @@ app.post("/api/chat", async (req: Request, res: Response) => {
       spots = [];
     }
   }
+
+  spots = prioritizeSpots(message, spots);
 
   try {
     const reply = await callGeminiDirect(
