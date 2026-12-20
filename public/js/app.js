@@ -14,6 +14,7 @@
 
   let recognition = null;
   let excitedTimer = null;
+  let audioUnlocked = false;
 
   function escapeHtml(str) {
     return String(str ?? "")
@@ -30,12 +31,31 @@
     }
   }
 
+  // スマホ（iOS Safari等）で返答の音声読み上げを確実に鳴らすためのアンロック
+  function unlockSpeech() {
+    if (audioUnlocked || !("speechSynthesis" in window)) return;
+    try {
+      const u = new SpeechSynthesisUtterance("");
+      u.volume = 0;
+      window.speechSynthesis.speak(u);
+      audioUnlocked = true;
+    } catch {
+      // ignore
+    }
+  }
+
   function setMicListening(listening) {
     const micBtn = $("micBtn");
-    if (!micBtn) return;
+    const badge = $("statusBadge");
     state.isListening = listening;
-    micBtn.textContent = listening ? "■" : "🎙️";
-    micBtn.classList.toggle("is-listening", listening);
+
+    if (micBtn) {
+      micBtn.innerHTML = listening ? '■ <span>停止</span>' : '🎙️ <span>話す</span>';
+      micBtn.classList.toggle("is-listening", listening);
+    }
+    if (badge && listening) {
+      badge.textContent = "聞き取り中…話しかけてください";
+    }
   }
 
   function closeSpotsDrawer() {
@@ -92,7 +112,7 @@
 
       const utter = new SpeechSynthesisUtterance(cleaned);
       utter.lang = "ja-JP";
-      utter.pitch = 0.85;
+      utter.pitch = 0.85; // 長老らしい低めの声
       utter.rate = 0.98;
       utter.onstart = () => {
         clearExcitedTimer();
@@ -132,7 +152,7 @@
       if (badge) badge.textContent = `取得完了（${state.spots.length}件）`;
     } catch (err) {
       console.warn("places fetch failed:", err);
-      if (badge) badge.textContent = "周辺データ取得失敗（チャットは利用可）";
+      if (badge) badge.textContent = "周辺データ取得失敗（会話はOK）";
     } finally {
       if (!state.isSpeaking) {
         sprite.setMode("idle");
@@ -147,7 +167,7 @@
     clearExcitedTimer();
     const badge = $("statusBadge");
     if ($("userBubble")) $("userBubble").textContent = trimmed;
-    if (badge) badge.textContent = "長老が調査中…";
+    if (badge) badge.textContent = "長老が考え中…";
     sprite.setMode("thinking");
 
     try {
@@ -193,21 +213,77 @@
     recognition = new SR();
     recognition.lang = "ja-JP";
     recognition.interimResults = false;
+    recognition.maxAlternatives = 1;
+
+    recognition.onstart = () => {
+      setMicListening(true);
+      sprite.setMode("thinking");
+      if ($("userBubble")) {
+        $("userBubble").textContent = "（聞き取り中…そのまま話してください）";
+      }
+    };
+
     recognition.onresult = (e) => {
       const text = e.results?.[0]?.[0]?.transcript || "";
-      if (text) askKoi(text);
-    };
-    recognition.onerror = () => {
       setMicListening(false);
+      if (text) {
+        askKoi(text);
+      }
+    };
+
+    recognition.onerror = (e) => {
+      setMicListening(false);
+      const badge = $("statusBadge");
+      if (badge) {
+        badge.textContent =
+          e.error === "not-allowed"
+            ? "マイクの許可をオンにしてください"
+            : e.error === "no-speech"
+            ? "声が聞き取れませんでした"
+            : `音声認識エラー (${e.error})`;
+      }
       if (!state.isSpeaking) sprite.setMode("idle");
     };
+
     recognition.onend = () => {
       setMicListening(false);
       if (!state.isSpeaking) sprite.setMode("idle");
     };
   }
 
+  function toggleVoice() {
+    unlockSpeech();
+
+    if (!recognition) {
+      alert("このブラウザは音声認識非対応です。Chrome または Safari で開いてください。");
+      return;
+    }
+
+    // すでに話している途中なら読み上げを止めてすぐ聞き取りへ
+    if ("speechSynthesis" in window && state.isSpeaking) {
+      window.speechSynthesis.cancel();
+      state.isSpeaking = false;
+    }
+
+    if (state.isListening) {
+      try {
+        recognition.stop();
+      } catch {
+        setMicListening(false);
+      }
+      return;
+    }
+
+    try {
+      recognition.start();
+    } catch {
+      setMicListening(false);
+      sprite.setMode("idle");
+    }
+  }
+
   function submitInput() {
+    unlockSpeech();
     const input = $("chatInput");
     if (!input) return;
     const text = input.value;
@@ -231,24 +307,7 @@
       }
     });
 
-    $("micBtn")?.addEventListener("click", () => {
-      if (!recognition) {
-        alert("このブラウザは音声認識非対応です");
-        return;
-      }
-      if (state.isListening) {
-        recognition.stop();
-      } else {
-        setMicListening(true);
-        sprite.setMode("thinking");
-        try {
-          recognition.start();
-        } catch {
-          setMicListening(false);
-          sprite.setMode("idle");
-        }
-      }
-    });
+    $("micBtn")?.addEventListener("click", toggleVoice);
 
     $("autoSpeakToggle")?.addEventListener("change", (e) => {
       state.autoSpeak = Boolean(e.target.checked);
@@ -260,7 +319,10 @@
     });
 
     document.querySelectorAll(".chip").forEach((btn) => {
-      btn.addEventListener("click", () => askKoi(btn.dataset.prompt || ""));
+      btn.addEventListener("click", () => {
+        unlockSpeech();
+        askKoi(btn.dataset.prompt || "");
+      });
     });
 
     document.querySelectorAll(".filter-btn").forEach((btn) => {
