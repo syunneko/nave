@@ -28,6 +28,12 @@
   let lastQueryAt = 0;
   let askingInFlight = false;
 
+  const TILE_TEMPLATES = [
+    "https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png",
+    "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+  ];
+  const tileImageCache = new Map();
+
   const FOOD_KEYWORD_GROUPS = [
     { terms: ["うどん", "udon"], label: "うどん" },
     { terms: ["そば", "蕎麦", "soba"], label: "そば" },
@@ -381,7 +387,51 @@
     }
   }
 
-  function drawRouteCanvas(fromCoords, spot, routeCoords) {
+  function lon2tile(lon, z) {
+    return Math.floor(((lon + 180) / 360) * Math.pow(2, z));
+  }
+
+  function lat2tile(lat, z) {
+    const rad = (lat * Math.PI) / 180;
+    return Math.floor(
+      ((1 - Math.log(Math.tan(rad) + 1 / Math.cos(rad)) / Math.PI) / 2) * Math.pow(2, z)
+    );
+  }
+
+  function tile2lon(x, z) {
+    return (x / Math.pow(2, z)) * 360 - 180;
+  }
+
+  function tile2lat(y, z) {
+    const n = Math.PI - (2 * Math.PI * y) / Math.pow(2, z);
+    return (180 / Math.PI) * Math.atan(0.5 * (Math.exp(n) - Math.exp(-n)));
+  }
+
+  function loadTileImage(url, onLoaded) {
+    const cached = tileImageCache.get(url);
+    if (cached) {
+      if (cached.status === "loaded") return cached.img;
+      return null;
+    }
+
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.referrerPolicy = "strict-origin-when-cross-origin";
+    const entry = { status: "loading", img };
+    tileImageCache.set(url, entry);
+
+    img.onload = () => {
+      entry.status = "loaded";
+      if (typeof onLoaded === "function") onLoaded();
+    };
+    img.onerror = () => {
+      entry.status = "error";
+    };
+    img.src = url;
+    return null;
+  }
+
+  function drawRouteCanvas(fromCoords, spot, routeCoords, _retryCount = 0) {
     const canvas = $("routeCanvas");
     if (!canvas) return;
     const ctx = canvas.getContext("2d");
@@ -408,10 +458,7 @@
     canvas.height = Math.round(cssH * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    const bgGrad = ctx.createLinearGradient(0, 0, 0, cssH);
-    bgGrad.addColorStop(0, "#172233");
-    bgGrad.addColorStop(1, "#101826");
-    ctx.fillStyle = bgGrad;
+    ctx.fillStyle = "#101826";
     ctx.fillRect(0, 0, cssW, cssH);
 
     const rawPoints =
@@ -425,27 +472,20 @@
     const points = rawPoints
       .map(([lat, lon]) => [Number(lat), Number(lon)])
       .filter(([lat, lon]) => Number.isFinite(lat) && Number.isFinite(lon));
+    if (points.length === 0) points.push([fromLat, fromLon], [toLat, toLon]);
 
-    if (points.length === 0) {
-      points.push([fromLat, fromLon], [toLat, toLon]);
-    }
-
-    let minLat = Infinity;
-    let maxLat = -Infinity;
-    let minLon = Infinity;
-    let maxLon = -Infinity;
+    let minLat = Math.min(fromLat, toLat);
+    let maxLat = Math.max(fromLat, toLat);
+    let minLon = Math.min(fromLon, toLon);
+    let maxLon = Math.max(fromLon, toLon);
     for (const [lat, lon] of points) {
       if (lat < minLat) minLat = lat;
       if (lat > maxLat) maxLat = lat;
       if (lon < minLon) minLon = lon;
       if (lon > maxLon) maxLon = lon;
     }
-    minLat = Math.min(minLat, fromLat, toLat);
-    maxLat = Math.max(maxLat, fromLat, toLat);
-    minLon = Math.min(minLon, fromLon, toLon);
-    maxLon = Math.max(maxLon, fromLon, toLon);
 
-    const pad = 54;
+    const pad = 44;
     const latMargin = Math.max((maxLat - minLat) * 0.35, 0.0025);
     const lonMargin = Math.max((maxLon - minLon) * 0.35, 0.003);
     minLat -= latMargin;
@@ -462,40 +502,64 @@
       return [x, y];
     };
 
-    const cols = 6;
-    const rows = 5;
-    const cellW = (cssW - pad * 2) / cols;
-    const cellH = (cssH - pad * 2) / rows;
-    for (let r = 0; r < rows; r++) {
-      for (let c = 0; c < cols; c++) {
-        const bx = pad + c * cellW + 4;
-        const by = pad + r * cellH + 4;
-        const bw = Math.max(0, cellW - 8);
-        const bh = Math.max(0, cellH - 8);
-        ctx.fillStyle =
-          (r + c) % 2 === 0 ? "rgba(255,255,255,0.045)" : "rgba(255,255,255,0.025)";
-        ctx.fillRect(bx, by, bw, bh);
+    const z = Math.max(
+      13,
+      Math.min(17, Math.floor(Math.log2(360 / Math.max(spanLon, spanLat * 1.4))))
+    );
+    const xMin = lon2tile(minLon, z);
+    const xMax = lon2tile(maxLon, z);
+    const yMin = lat2tile(maxLat, z);
+    const yMax = lat2tile(minLat, z);
+
+    let drewAnyTile = false;
+    const rerender = () => {
+      if (_retryCount < 6) {
+        requestAnimationFrame(() => drawRouteCanvas(fromCoords, spot, routeCoords, _retryCount + 1));
+      }
+    };
+
+    for (let tx = xMin; tx <= xMax; tx++) {
+      for (let ty = yMin; ty <= yMax; ty++) {
+        const nwLon = tile2lon(tx, z);
+        const nwLat = tile2lat(ty, z);
+        const seLon = tile2lon(tx + 1, z);
+        const seLat = tile2lat(ty + 1, z);
+        const [dx0, dy0] = toXY(nwLat, nwLon);
+        const [dx1, dy1] = toXY(seLat, seLon);
+
+        for (const tpl of TILE_TEMPLATES) {
+          const url = tpl
+            .replace("{z}", String(z))
+            .replace("{x}", String(tx))
+            .replace("{y}", String(ty));
+          const img = loadTileImage(url, rerender);
+          if (img) {
+            ctx.drawImage(img, dx0, dy0, dx1 - dx0, dy1 - dy0);
+            drewAnyTile = true;
+            break;
+          }
+        }
       }
     }
 
-    ctx.strokeStyle = "rgba(148, 163, 184, 0.22)";
-    ctx.lineWidth = 2;
-    for (let c = 0; c <= cols; c++) {
-      const x = pad + c * cellW;
-      ctx.beginPath();
-      ctx.moveTo(x, pad - 12);
-      ctx.lineTo(x, cssH - pad + 12);
-      ctx.stroke();
-    }
-    for (let r = 0; r <= rows; r++) {
-      const y = pad + r * cellH;
-      ctx.beginPath();
-      ctx.moveTo(pad - 12, y);
-      ctx.lineTo(cssW - pad + 12, y);
-      ctx.stroke();
+    if (!drewAnyTile) {
+      ctx.strokeStyle = "rgba(148, 163, 184, 0.22)";
+      ctx.lineWidth = 1.5;
+      for (let x = 0; x <= cssW; x += 48) {
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, cssH);
+        ctx.stroke();
+      }
+      for (let y = 0; y <= cssH; y += 48) {
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(cssW, y);
+        ctx.stroke();
+      }
     }
 
-    ctx.fillStyle = "#cbd5e1";
+    ctx.fillStyle = "#e2e8f0";
     ctx.font = "bold 13px sans-serif";
     ctx.fillText("N ↑", cssW - 42, 26);
 
@@ -518,7 +582,7 @@
     ctx.restore();
 
     const [sx, sy] = toXY(fromLat, fromLon);
-    ctx.fillStyle = "rgba(56, 189, 248, 0.28)";
+    ctx.fillStyle = "rgba(56, 189, 248, 0.3)";
     ctx.beginPath();
     ctx.arc(sx, sy, 16, 0, Math.PI * 2);
     ctx.fill();
@@ -528,7 +592,7 @@
     ctx.fill();
 
     const [dx, dy] = toXY(toLat, toLon);
-    ctx.fillStyle = "rgba(224, 70, 54, 0.3)";
+    ctx.fillStyle = "rgba(224, 70, 54, 0.32)";
     ctx.beginPath();
     ctx.arc(dx, dy, 18, 0, Math.PI * 2);
     ctx.fill();
