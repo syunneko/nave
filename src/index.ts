@@ -18,6 +18,8 @@ interface ChatTurn {
   text: string;
 }
 
+const MAX_REPLY_SPOTS = 2;
+
 const VALID_CATEGORIES = new Set<SpotCategory>([
   "station",
   "bus",
@@ -266,6 +268,8 @@ async function callGeminiDirect(
   const systemInstruction = [
     "あなたは『Koi Navi』の威厳ある長老の錦鯉じゃ。",
     "語尾は「〜じゃ」「〜ぞ」「〜うむ」など落ち着いた長老口調にしつつ、簡潔で分かりやすく案内せよ。",
+    "周辺のお店や施設を案内するときは原則2か所だけに絞ること。",
+    "距離は音声読み上げで誤読されないよう「約120メートル」のように表記し、「m」と略さないこと。",
     "特定の店種に決め打ちせず、渡された周辺候補から質問に合う店や施設（駅・バス停・うどん・そば・コーヒー・ハンバーガーなどの飲食・買い物・施設）を優先して教えること。",
     "質問に具体的な料理や飲み物が含まれる場合、店名や種別が合う候補を優先し、完全一致がなければ同じ飲食候補から近い店を代替案として伝えること。",
     "周辺候補が空の場合は、無理に店名を捏造せず、必要なときだけ尋ねるよう促すこと。",
@@ -275,8 +279,8 @@ async function callGeminiDirect(
     ? `現在地: lat=${coords.lat}, lon=${coords.lon}\n周辺候補: ${
         spots.length > 0
           ? spots
-              .slice(0, 12)
-              .map((s) => `${s.name}(${s.categoryLabel}, 約${s.distanceMeters}m)`)
+              .slice(0, MAX_REPLY_SPOTS)
+              .map((s) => `${s.name}(${s.categoryLabel}, 約${s.distanceMeters}メートル)`)
               .join(" / ")
           : "なし（今回の質問では未検索）"
       }`
@@ -305,7 +309,7 @@ async function callGeminiDirect(
       contents,
       generationConfig: {
         temperature: 0.7,
-        maxOutputTokens: 400,
+        maxOutputTokens: 320,
       },
     }),
     signal: AbortSignal.timeout(15000),
@@ -365,15 +369,15 @@ function buildFallbackReply(message: string, spots: SpotItem[]): string {
   }
 
   const baseList = filtered.length > 0 ? filtered : spots;
-  const picks = prioritizeSpots(message, baseList).slice(0, 5);
+  const picks = prioritizeSpots(message, baseList).slice(0, MAX_REPLY_SPOTS);
   if (picks.length === 0) {
     return "うむ、今のところ周辺の手がかりが見当たらぬ。駅やうどん、そば、コーヒーなど知りたいものを告げてみるのじゃ。";
   }
 
   const summary = picks
-    .map((s) => `${s.name}（${s.categoryLabel}・約${s.distanceMeters}m）`)
+    .map((s) => `${s.name}（${s.categoryLabel}・約${s.distanceMeters}メートル）`)
     .join("、");
-  return `うむ、近場で情報が取れたところでは ${summary} あたりが挙がっておるぞ。`;
+  return `うむ、近場で2か所挙げるなら ${summary} あたりじゃな。`;
 }
 
 app.get("/api/health", (_req: Request, res: Response) => {
@@ -456,7 +460,7 @@ app.post("/api/chat", async (req: Request, res: Response) => {
     }
   }
 
-  spots = prioritizeSpots(message, spots);
+  spots = prioritizeSpots(message, spots).slice(0, MAX_REPLY_SPOTS);
 
   try {
     const reply = await callGeminiDirect(
