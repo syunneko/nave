@@ -1,7 +1,7 @@
 import express, { Request, Response } from "express";
 import path from "path";
 
-type SpotCategory = "station" | "bus" | "clothing" | "yakiniku";
+type SpotCategory = "station" | "bus" | "food" | "shop" | "facility";
 
 interface SpotItem {
   id: string;
@@ -49,7 +49,8 @@ function calcDistanceMeters(lat1: number, lon1: number, lat2: number, lon2: numb
 function classifyElement(
   tags: Record<string, string>
 ): { category: SpotCategory; label: string } | null {
-  const nameLower = `${tags["name:ja"] || ""} ${tags.name || ""} ${tags.cuisine || ""}`.toLowerCase();
+  const name = (tags["name:ja"] || tags.name || "").trim();
+  if (!name) return null;
 
   if (tags.railway === "station" || tags.station === "subway") {
     return { category: "station", label: "駅" };
@@ -57,16 +58,14 @@ function classifyElement(
   if (tags.highway === "bus_stop" || tags.public_transport === "stop_position") {
     return { category: "bus", label: "バス停" };
   }
-  if (
-    nameLower.includes("yakiniku") ||
-    nameLower.includes("焼肉") ||
-    nameLower.includes("焼き肉") ||
-    (tags.amenity === "restaurant" && tags.cuisine?.includes("yakiniku"))
-  ) {
-    return { category: "yakiniku", label: "焼肉" };
+  if (tags.amenity === "restaurant" || tags.amenity === "cafe" || tags.amenity === "fast_food") {
+    return { category: "food", label: "飲食" };
   }
-  if (tags.shop === "clothes" || tags.shop === "fashion" || tags.shop === "department_store") {
-    return { category: "clothing", label: "服屋" };
+  if (tags.shop) {
+    return { category: "shop", label: "買い物" };
+  }
+  if (tags.amenity === "convenience" || tags.amenity === "pharmacy" || tags.amenity === "bank") {
+    return { category: "facility", label: "施設" };
   }
   return null;
 }
@@ -77,11 +76,10 @@ function buildOverpassQuery(lat: number, lon: number, radiusMeters: number): str
 (
   node["railway"="station"](around:${radiusMeters},${lat},${lon});
   node["highway"="bus_stop"](around:${radiusMeters},${lat},${lon});
-  nwr["shop"~"clothes|fashion|department_store"](around:${radiusMeters},${lat},${lon});
-  nwr["amenity"="restaurant"]["name"~"焼肉|焼き肉|yakiniku",i](around:${radiusMeters},${lat},${lon});
-  nwr["amenity"="restaurant"]["cuisine"~"yakiniku",i](around:${radiusMeters},${lat},${lon});
+  nwr["amenity"~"restaurant|cafe|fast_food|pharmacy|bank"](around:${radiusMeters},${lat},${lon});
+  nwr["shop"](around:${radiusMeters},${lat},${lon});
 );
-out center 40;
+out center 60;
 `.trim();
 }
 
@@ -150,7 +148,7 @@ async function fetchNearbySpots(lat: number, lon: number, radiusMeters = 900): P
       }
 
       spots.sort((a, b) => a.distanceMeters - b.distanceMeters);
-      const sliced = spots.slice(0, 32);
+      const sliced = spots.slice(0, 40);
       placesCache.set(cacheKey, { expiresAt: Date.now() + 5 * 60 * 1000, spots: sliced });
       return sliced;
     } catch (err) {
@@ -184,14 +182,14 @@ async function callGeminiDirect(
   const systemInstruction = [
     "あなたは『Koi Navi』の威厳ある長老の錦鯉じゃ。",
     "語尾は「〜じゃ」「〜ぞ」「〜うむ」など落ち着いた長老口調にしつつ、簡潔で分かりやすく案内せよ。",
-    "駅・バス停・服屋・焼肉の周辺情報を踏まえて答えること。",
+    "焼肉屋や服屋に限らず、渡された周辺候補から近くで実際に見つかった店や施設を優先して教えること。",
   ].join("\n");
 
   const contextNote = coords
     ? `現在地: lat=${coords.lat}, lon=${coords.lon}\n周辺候補: ${
         spots.length > 0
           ? spots
-              .slice(0, 10)
+              .slice(0, 12)
               .map((s) => `${s.name}(${s.categoryLabel}, 約${s.distanceMeters}m)`)
               .join(" / ")
           : "なし"
@@ -257,19 +255,32 @@ function buildFallbackReply(message: string, spots: SpotItem[]): string {
     filtered = spots.filter((s) => s.category === "station");
   } else if (lower.includes("バス") || lower.includes("bus")) {
     filtered = spots.filter((s) => s.category === "bus");
-  } else if (lower.includes("服") || lower.includes("衣類") || lower.includes("clothes")) {
-    filtered = spots.filter((s) => s.category === "clothing");
-  } else if (lower.includes("焼肉") || lower.includes("焼き肉") || lower.includes("yakiniku")) {
-    filtered = spots.filter((s) => s.category === "yakiniku");
+  } else if (
+    lower.includes("焼肉") ||
+    lower.includes("飯") ||
+    lower.includes("食べ") ||
+    lower.includes("カフェ") ||
+    lower.includes("飲食")
+  ) {
+    filtered = spots.filter((s) => s.category === "food");
+  } else if (
+    lower.includes("服") ||
+    lower.includes("買") ||
+    lower.includes("店") ||
+    lower.includes("ショップ")
+  ) {
+    filtered = spots.filter((s) => s.category === "shop");
   }
 
-  const picks = (filtered.length > 0 ? filtered : spots).slice(0, 4);
+  const picks = (filtered.length > 0 ? filtered : spots).slice(0, 5);
   if (picks.length === 0) {
     return "うむ、今のところ周辺の手がかりが見当たらぬ。少し待ってから再度ためすのじゃ。";
   }
 
-  const summary = picks.map((s) => `${s.name}（${s.categoryLabel}・約${s.distanceMeters}m）`).join("、");
-  return `うむ、近場では ${summary} あたりが挙がっておるぞ。`;
+  const summary = picks
+    .map((s) => `${s.name}（${s.categoryLabel}・約${s.distanceMeters}m）`)
+    .join("、");
+  return `うむ、近場で情報が取れたところでは ${summary} あたりが挙がっておるぞ。`;
 }
 
 app.get("/api/health", (_req: Request, res: Response) => {
@@ -344,7 +355,12 @@ app.post("/api/chat", async (req: Request, res: Response) => {
   }
 
   try {
-    const reply = await callGeminiDirect(message, Array.isArray(body.history) ? body.history : [], coords, spots);
+    const reply = await callGeminiDirect(
+      message,
+      Array.isArray(body.history) ? body.history : [],
+      coords,
+      spots
+    );
     return res.json({
       source: "gemini",
       reply,
