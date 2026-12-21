@@ -897,22 +897,12 @@
     rec.onresult = (e) => {
       const text = e.results?.[0]?.[0]?.transcript || "";
       setMicListening(false);
-      try {
-        rec.abort();
-      } catch {
-        // ignore
-      }
-      if (recognition === rec) {
-        recognition = null;
-      }
       if (text) askKoi(text);
     };
 
     rec.onerror = (e) => {
       setMicListening(false);
-      if (recognition === rec) {
-        recognition = null;
-      }
+      if (recognition === rec) recognition = null;
       const badge = $("statusBadge");
       if (badge) {
         badge.textContent =
@@ -920,8 +910,6 @@
             ? "マイクの許可をオンにしてください"
             : e.error === "no-speech"
             ? "声が聞き取れませんでした"
-            : e.error === "aborted"
-            ? "音声認識をリセットしました（もう一度押してください）"
             : `音声認識エラー (${e.error})`;
       }
       if (!state.isSpeaking) sprite.setMode("idle");
@@ -929,9 +917,7 @@
 
     rec.onend = () => {
       setMicListening(false);
-      if (recognition === rec) {
-        recognition = null;
-      }
+      if (recognition === rec) recognition = null;
       if (!state.isSpeaking) sprite.setMode("idle");
     };
 
@@ -945,29 +931,33 @@
   }
 
   function toggleVoice() {
-    unlockSpeech();
     clearVoiceStartTimer();
 
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SR) {
       $("chatInput")?.focus();
-      alert("このブラウザは音声認識非対応です。下の入力欄から質問してください。");
+      const badge = $("statusBadge");
+      if (badge) badge.textContent = "この環境は音声認識非対応です。文字入力を使ってください。";
       return;
     }
-
-    stopSpeech();
 
     if (state.isListening && recognition) {
       const current = recognition;
       recognition = null;
       setMicListening(false);
       try {
-        current.abort();
+        current.stop();
       } catch {
         // ignore
       }
       if (!state.isSpeaking) sprite.setMode("idle");
       return;
+    }
+
+    // iOSで読み上げキャンセルとstart()が衝突するのを避けるため、
+    // 読み上げ中なら止めるが、同期的に次インスタンスを起動する
+    if (state.isSpeaking) {
+      stopSpeech();
     }
 
     if (recognition) {
@@ -983,20 +973,16 @@
     if (!nextRec) return;
     recognition = nextRec;
 
-    voiceStartTimer = setTimeout(() => {
-      voiceStartTimer = null;
-      if (recognition !== nextRec) return;
-      try {
-        nextRec.start();
-      } catch (err) {
-        console.warn("SpeechRecognition start failed:", err);
-        recognition = null;
-        setMicListening(false);
-        const badge = $("statusBadge");
-        if (badge) badge.textContent = "マイク起動に失敗しました。もう一度押してください。";
-        if (!state.isSpeaking) sprite.setMode("idle");
-      }
-    }, 120);
+    try {
+      nextRec.start();
+    } catch (err) {
+      console.warn("SpeechRecognition start failed:", err);
+      recognition = null;
+      setMicListening(false);
+      const badge = $("statusBadge");
+      if (badge) badge.textContent = "マイク起動に失敗しました。もう一度押してください。";
+      if (!state.isSpeaking) sprite.setMode("idle");
+    }
   }
 
   function submitInput() {
