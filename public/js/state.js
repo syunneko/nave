@@ -6,6 +6,7 @@
       id: "koi",
       name: "長老・錦鯉",
       sheetSrc: "./assets/KoiAI.png",
+      fallbackSheetSrc: "./assets/KoiAI.png",
       cols: 8,
       rows: 4,
       transparentBlack: true,
@@ -20,6 +21,8 @@
       id: "navi",
       name: "案内ナビくん",
       sheetSrc: "./assets/NaviAI.png",
+      // もし NaviAI.png が未配置・大文字小文字違いで表示されない場合の切り分け用
+      fallbackSheetSrc: "./assets/KoiAI.png",
       cols: 8,
       rows: 4,
       transparentBlack: true,
