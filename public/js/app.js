@@ -67,6 +67,11 @@
   const TILE_TEMPLATES = ["/api/tile/{z}/{x}/{y}.png"];
   const tileImageCache = new Map();
 
+  function isIOSWebKit() {
+    const ua = navigator.userAgent || "";
+    return /iP(hone|ad|od)/i.test(ua) && /WebKit/i.test(ua);
+  }
+
   function sleep(ms) {
     return new Promise((resolve) => setTimeout(resolve, ms));
   }
@@ -384,7 +389,6 @@
         activeUtterance = utter;
         window.speechSynthesis.speak(utter);
 
-        // iOSでonstart/onendが欠落して無音のまま固まるのを防ぐ保険
         const estimatedMs = Math.min(18000, Math.max(3500, cleaned.length * 160));
         speakGuardTimer = setTimeout(() => {
           if (mySeq !== speechSeq) return;
@@ -963,8 +967,8 @@
       const badge = $("statusBadge");
       if (badge) {
         badge.textContent =
-          e.error === "not-allowed"
-            ? "マイクの許可をオンにしてください"
+          e.error === "not-allowed" || e.error === "service-not-allowed"
+            ? "マイク権限がオフ/リセットされています。Safariの設定を確認してください。"
             : e.error === "no-speech"
             ? "声が聞き取れませんでした"
             : `音声認識エラー (${e.error})`;
@@ -992,8 +996,27 @@
     }
   }
 
-  function toggleVoice() {
-    unlockSpeech();
+  async function ensureMicrophoneAccess() {
+    if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== "function") {
+      return true;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream.getTracks().forEach((t) => t.stop());
+      return true;
+    } catch (err) {
+      const badge = $("statusBadge");
+      if (badge) {
+        badge.textContent =
+          err && err.name === "NotAllowedError"
+            ? "マイク権限がオフです（サイトから離れるとリセットされます）"
+            : "マイクにアクセスできません。文字入力をお使いください。";
+      }
+      return false;
+    }
+  }
+
+  async function toggleVoice() {
     clearVoiceStartTimer();
 
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -1031,6 +1054,15 @@
       }
     }
 
+    if (isIOSWebKit()) {
+      const ok = await ensureMicrophoneAccess();
+      if (!ok) {
+        setMicListening(false);
+        if (!state.isSpeaking) sprite.setMode("idle");
+        return;
+      }
+    }
+
     const nextRec = createRecognition();
     if (!nextRec) return;
     recognition = nextRec;
@@ -1042,7 +1074,7 @@
       if (recognition === nextRec) recognition = null;
       setMicListening(false);
       const badge = $("statusBadge");
-      if (badge) badge.textContent = "マイク起動に失敗しました。もう一度押してください。";
+      if (badge) badge.textContent = "マイク起動に失敗しました。文字入力もお試しください。";
       if (!state.isSpeaking) sprite.setMode("idle");
     }
   }
