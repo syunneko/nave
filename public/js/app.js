@@ -4,6 +4,8 @@
 
   const MAX_SPOKEN_SPOTS = 2;
   const MAX_PANEL_SPOTS = 25;
+  const MAX_SPOT_RETRIES = 5;
+  const SPOT_RETRY_DELAY_MS = 1200;
 
   function getCharacterProfile() {
     const profiles = window.KoiCharacters || {};
@@ -15,8 +17,8 @@
         sheetSrc: "./assets/KoiAI.png",
         cols: 8,
         rows: 4,
-        transparentBlack: false,
-        scaleRatio: 0.98,
+        transparentBlack: true,
+        scaleRatio: 0.94,
         animations: null,
         pitch: 0.85,
         rate: 0.98,
@@ -48,6 +50,7 @@
   let speakTimer = null;
   let audioUnlocked = false;
   let locateInFlight = null;
+  let refreshInFlight = null;
 
   let speechSeq = 0;
   let lastSpokenText = "";
@@ -73,6 +76,10 @@
     { terms: ["居酒屋", "飲み屋", "酒場"], label: "居酒屋" },
     { terms: ["弁当", "テイクアウト"], label: "弁当" },
   ];
+
+  function sleep(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
 
   function escapeHtml(str) {
     return String(str ?? "")
@@ -438,28 +445,64 @@
   }
 
   async function refreshLocationAndSpotsManual() {
-    clearExcitedTimer();
-    const badge = $("statusBadge");
-    if (badge) badge.textContent = "現在地を更新中…";
-    sprite.setMode("thinking");
+    if (refreshInFlight) return refreshInFlight;
 
-    const coords = await reacquireCoords(true);
-    if (!coords) {
-      sprite.setMode("idle");
-      return;
-    }
+    refreshInFlight = (async () => {
+      clearExcitedTimer();
+      const badge = $("statusBadge");
+      const isNavi = state.characterId === "navi";
+      sprite.setMode("thinking");
 
-    if (badge) badge.textContent = "周辺スポット検索中…";
-    try {
-      state.spots = await window.KoiApi.fetchNearbySpots(coords);
-      renderSpots();
-      if (badge) badge.textContent = `取得完了（${state.spots.length}件）`;
-    } catch (err) {
-      console.warn("places fetch failed:", err);
-      if (badge) badge.textContent = "周辺データ取得失敗";
-    } finally {
+      let foundSpots = [];
+      let hadError = false;
+
+      for (let attempt = 1; attempt <= MAX_SPOT_RETRIES; attempt++) {
+        if (badge) {
+          badge.textContent = `GPS＆周辺検索中（${attempt}/${MAX_SPOT_RETRIES}）…`;
+        }
+
+        const coords = await reacquireCoords(attempt > 1);
+        if (!coords) {
+          hadError = true;
+        } else {
+          try {
+            const fetched = await window.KoiApi.fetchNearbySpots(coords);
+            if (Array.isArray(fetched) && fetched.length > 0) {
+              state.spots = fetched;
+              foundSpots = fetched;
+              renderSpots();
+              if (badge) badge.textContent = `取得完了（${foundSpots.length}件）`;
+              break;
+            }
+          } catch (err) {
+            hadError = true;
+            console.warn(`places fetch failed (attempt ${attempt}):`, err);
+          }
+        }
+
+        if (attempt < MAX_SPOT_RETRIES) {
+          await sleep(SPOT_RETRY_DELAY_MS);
+        }
+      }
+
+      if (foundSpots.length === 0) {
+        renderSpots();
+        if (badge) {
+          badge.textContent = hadError ? "取得エラー（5回失敗）" : "周辺データなし（5回確認）";
+        }
+        const troubleMsg = isNavi
+          ? "5回GPSで調べたけど周辺スポットが出ないよ。調子が悪いみたいだから、通信や位置情報の別の問題がありそうだよ。"
+          : "5度GPSで調べてみたが、周辺スポットが出ぬのう。調子が悪いみたいじゃ。通信や位置情報の方に別の問題があるようじゃぞ。";
+        if ($("koiReply")) $("koiReply").textContent = troubleMsg;
+        speak(troubleMsg, { cancelPrevious: true, dedupMs: 2500 });
+      }
+
       if (!state.isSpeaking) sprite.setMode("idle");
-    }
+    })().finally(() => {
+      refreshInFlight = null;
+    });
+
+    return refreshInFlight;
   }
 
   function lon2tile(lon, z) {
