@@ -734,6 +734,29 @@
     drawBadge(spot.name || "目的地", dx, dy - 34, "rgba(185, 28, 28, 0.94)");
   }
 
+  function buildGoogleMapsDirectionsUrl(fromCoords, spot) {
+    const params = new URLSearchParams({
+      api: "1",
+      travelmode: "walking",
+    });
+
+    const fromLat = Number(fromCoords?.lat);
+    const fromLon = Number(fromCoords?.lon);
+    if (Number.isFinite(fromLat) && Number.isFinite(fromLon)) {
+      params.set("origin", `${fromLat},${fromLon}`);
+    }
+
+    const toLat = Number(spot?.lat);
+    const toLon = Number(spot?.lon);
+    if (Number.isFinite(toLat) && Number.isFinite(toLon)) {
+      params.set("destination", `${toLat},${toLon}`);
+    } else if (spot?.name) {
+      params.set("destination", String(spot.name));
+    }
+
+    return `https://www.google.com/maps/dir/?${params.toString()}`;
+  }
+
   async function openGuideMapForMessage(message) {
     const isNavi = state.characterId === "navi";
     const dest = pickDestinationSpot(message);
@@ -760,6 +783,11 @@
     $("mapBackdrop")?.classList.add("is-open");
     if ($("mapTitle")) $("mapTitle").textContent = `案内マップ：${dest.name}`;
     if ($("mapMeta")) $("mapMeta").textContent = "ルートを計算中…";
+
+    const mapsLink = $("googleMapsLink");
+    if (mapsLink) {
+      mapsLink.href = buildGoogleMapsDirectionsUrl(fromCoords, dest);
+    }
 
     let distanceMeters = Number(dest.distanceMeters) || 0;
     let durationMinutes = Math.max(1, Math.round(distanceMeters / 80));
