@@ -5,52 +5,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 Object.defineProperty(exports, "__esModule", { value: true });
 const express_1 = __importDefault(require("express"));
 const path_1 = __importDefault(require("path"));
-const MAX_SPOKEN_SPOTS = 2;
-const VALID_CATEGORIES = new Set([
-    "station",
-    "bus",
-    "food",
-    "shop",
-    "facility",
-]);
-const FOOD_KEYWORDS = [
-    "うどん",
-    "udon",
-    "そば",
-    "蕎麦",
-    "soba",
-    "コーヒー",
-    "珈琲",
-    "coffee",
-    "エスプレッソ",
-    "焙煎",
-    "ハンバーガー",
-    "バーガー",
-    "burger",
-    "ラーメン",
-    "らーめん",
-    "ramen",
-    "寿司",
-    "すし",
-    "sushi",
-    "焼肉",
-    "やきにく",
-    "yakiniku",
-    "カレー",
-    "curry",
-    "パン",
-    "ベーカリー",
-    "bakery",
-    "スイーツ",
-    "ケーキ",
-    "デザート",
-    "甘味",
-    "居酒屋",
-    "飲み屋",
-    "酒場",
-    "弁当",
-    "テイクアウト",
-];
+const searchConfig_1 = require("./searchConfig");
 const app = (0, express_1.default)();
 const PORT = Number(process.env.PORT) || 3000;
 const GEMINI_API_KEY = (process.env.GEMINI_API_KEY || "").trim();
@@ -75,27 +30,6 @@ function calcDistanceMeters(lat1, lon1, lat2, lon2) {
     const a = Math.sin(dLat / 2) ** 2 +
         Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
     return Math.round(R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
-}
-function classifyElement(tags) {
-    const name = (tags["name:ja"] || tags.name || "").trim();
-    if (!name)
-        return null;
-    if (tags.railway === "station" || tags.station === "subway") {
-        return { category: "station", label: "駅" };
-    }
-    if (tags.highway === "bus_stop" || tags.public_transport === "stop_position") {
-        return { category: "bus", label: "バス停" };
-    }
-    if (tags.amenity === "restaurant" || tags.amenity === "cafe" || tags.amenity === "fast_food") {
-        return { category: "food", label: "飲食" };
-    }
-    if (tags.shop) {
-        return { category: "shop", label: "買い物" };
-    }
-    if (tags.amenity === "convenience" || tags.amenity === "pharmacy" || tags.amenity === "bank") {
-        return { category: "facility", label: "施設" };
-    }
-    return null;
 }
 function buildOverpassQuery(lat, lon, radiusMeters) {
     return `
@@ -138,7 +72,7 @@ async function fetchNearbySpots(lat, lon, radiusMeters = 900) {
             const seen = new Set();
             for (const el of data.elements ?? []) {
                 const tags = el.tags ?? {};
-                const info = classifyElement(tags);
+                const info = (0, searchConfig_1.classifyElement)(tags);
                 const name = (tags["name:ja"] || tags.name || "").trim();
                 const spotLat = el.lat ?? el.center?.lat;
                 const spotLon = el.lon ?? el.center?.lon;
@@ -156,6 +90,7 @@ async function fetchNearbySpots(lat, lon, radiusMeters = 900) {
                     lat: spotLat,
                     lon: spotLon,
                     distanceMeters: calcDistanceMeters(lat, lon, spotLat, spotLon),
+                    isCafe: info.isCafe,
                 });
             }
             spots.sort((a, b) => a.distanceMeters - b.distanceMeters);
@@ -171,71 +106,6 @@ async function fetchNearbySpots(lat, lon, radiusMeters = 900) {
         return cached.spots;
     }
     throw lastError instanceof Error ? lastError : new Error("All Overpass mirrors failed");
-}
-function parseCategories(input) {
-    const rawList = Array.isArray(input)
-        ? input
-        : typeof input === "string"
-            ? input.split(",")
-            : [];
-    const result = [];
-    for (const item of rawList) {
-        const cat = String(item || "").trim();
-        if (VALID_CATEGORIES.has(cat) && !result.includes(cat)) {
-            result.push(cat);
-        }
-    }
-    return result;
-}
-function prioritizeSpots(message, spots) {
-    const lower = message.toLowerCase();
-    const terms = FOOD_KEYWORDS.filter((k) => lower.includes(k.toLowerCase())).map((k) => k.toLowerCase());
-    if (terms.length === 0 || spots.length === 0)
-        return spots;
-    const matched = [];
-    const rest = [];
-    for (const spot of spots) {
-        const nameLower = spot.name.toLowerCase();
-        if (terms.some((t) => nameLower.includes(t))) {
-            matched.push(spot);
-        }
-        else {
-            rest.push(spot);
-        }
-    }
-    return matched.length > 0 ? [...matched, ...rest] : spots;
-}
-function selectSpokenSpots(message, spots) {
-    const lower = message.toLowerCase();
-    let filtered = spots;
-    if (lower.includes("駅") || lower.includes("電車") || lower.includes("station")) {
-        filtered = spots.filter((s) => s.category === "station");
-    }
-    else if (lower.includes("バス") || lower.includes("bus")) {
-        filtered = spots.filter((s) => s.category === "bus");
-    }
-    else if (FOOD_KEYWORDS.some((k) => lower.includes(k.toLowerCase())) ||
-        lower.includes("焼肉") ||
-        lower.includes("飯") ||
-        lower.includes("食べ") ||
-        lower.includes("カフェ") ||
-        lower.includes("喫茶") ||
-        lower.includes("飲食") ||
-        lower.includes("ランチ") ||
-        lower.includes("ごはん")) {
-        filtered = spots.filter((s) => s.category === "food");
-    }
-    else if (lower.includes("服") ||
-        lower.includes("買") ||
-        lower.includes("店") ||
-        lower.includes("ショップ")) {
-        filtered = spots.filter((s) => s.category === "shop");
-    }
-    else if (lower.includes("コンビニ") || lower.includes("薬局") || lower.includes("施設")) {
-        filtered = spots.filter((s) => s.category === "facility");
-    }
-    const baseList = filtered.length > 0 ? filtered : spots;
-    return prioritizeSpots(message, baseList).slice(0, MAX_SPOKEN_SPOTS);
 }
 function buildGeminiHeaders(apiKey) {
     return {
@@ -267,7 +137,7 @@ async function callGeminiDirect(message, history, coords, spokenSpots, character
             ? spokenSpots
                 .map((s) => `${s.name}(${s.categoryLabel}, 約${s.distanceMeters}メートル)`)
                 .join(" / ")
-            : "なし（今回の質問では未検索）"}`
+            : "なし（今回の質問に合う候補なし、または未検索）"}`
         : "現在地: 未取得";
     const contents = [
         ...history.slice(-8).map((turn) => ({
@@ -307,19 +177,24 @@ async function callGeminiDirect(message, history, coords, spokenSpots, character
     }
     return reply;
 }
-function buildFallbackReply(_message, spokenSpots, characterId, coords) {
+function buildFallbackReply(message, spokenSpots, characterId, coords) {
     if (spokenSpots.length === 0) {
         if (!coords) {
             return characterId === "navi"
                 ? "まだGPSで現在地を読み込めていないよ。位置情報を許可するか、右上の📍ボタンで取得してみてね。"
                 : "うむ、まだGPSで現在地が読み込めておらぬぞ。位置情報を確かめるか、右上の📍を押してしばらく待ってくれ。";
         }
+        if ((0, searchConfig_1.isCafeQuery)(message)) {
+            return characterId === "navi"
+                ? "近くでコーヒー屋やカフェが見つからなかったよ。少し範囲を広げるか、別のジャンルも聞いてみてね。"
+                : "うむ、このあたりではコーヒー屋や喫茶が見つからぬのう。別の条件でも尋ねてみるがよい。";
+        }
         return characterId === "navi"
             ? "まだ周辺を調べ切れていないみたいだよ。少し待つか、右上の📍ボタンで再検索してみてね。"
             : "うむ、まだ周辺を調べ切れておらぬようじゃ。少し待つか、右上の📍でもう一度調べてみてくれ。";
     }
     const summary = spokenSpots
-        .slice(0, MAX_SPOKEN_SPOTS)
+        .slice(0, searchConfig_1.MAX_SPOKEN_SPOTS)
         .map((s) => `${s.name}（${s.categoryLabel}・約${s.distanceMeters}メートル）`)
         .join("、");
     return characterId === "navi"
@@ -342,7 +217,7 @@ app.get("/api/places", async (req, res) => {
     const lat = Number(req.query.lat);
     const lon = Number(req.query.lon);
     const radius = Math.min(Math.max(Number(req.query.radius) || 900, 200), 3000);
-    const categories = parseCategories(req.query.categories);
+    const categories = (0, searchConfig_1.parseCategories)(req.query.categories);
     if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
         return res.status(400).json({ error: "lat and lon are required" });
     }
@@ -469,7 +344,7 @@ app.post("/api/chat", async (req, res) => {
         Number.isFinite(body.coords.lon)
         ? { lat: body.coords.lat, lon: body.coords.lon }
         : null;
-    const requestedCategories = parseCategories(body.categories);
+    const requestedCategories = (0, searchConfig_1.parseCategories)(body.categories);
     let spots = Array.isArray(body.spots) ? body.spots : [];
     if (spots.length === 0 && coords && requestedCategories.length > 0) {
         try {
@@ -480,8 +355,8 @@ app.post("/api/chat", async (req, res) => {
             spots = [];
         }
     }
-    const orderedSpots = prioritizeSpots(message, spots);
-    const spokenSpots = selectSpokenSpots(message, orderedSpots);
+    const orderedSpots = (0, searchConfig_1.prioritizeSpots)(message, spots);
+    const spokenSpots = (0, searchConfig_1.selectSpokenSpots)(message, orderedSpots);
     try {
         const reply = await callGeminiDirect(message, Array.isArray(body.history) ? body.history : [], coords, spokenSpots, characterId);
         return res.json({
