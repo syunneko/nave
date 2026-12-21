@@ -37,10 +37,10 @@ function buildOverpassQuery(lat, lon, radiusMeters) {
 (
   node["railway"="station"](around:${radiusMeters},${lat},${lon});
   node["highway"="bus_stop"](around:${radiusMeters},${lat},${lon});
-  nwr["amenity"~"restaurant|cafe|fast_food|pharmacy|bank"](around:${radiusMeters},${lat},${lon});
+  nwr["amenity"~"restaurant|cafe|fast_food|convenience|pharmacy|bank"](around:${radiusMeters},${lat},${lon});
   nwr["shop"](around:${radiusMeters},${lat},${lon});
 );
-out center 60;
+out center 80;
 `.trim();
 }
 async function fetchNearbySpots(lat, lon, radiusMeters = 900) {
@@ -91,6 +91,10 @@ async function fetchNearbySpots(lat, lon, radiusMeters = 900) {
                     lon: spotLon,
                     distanceMeters: calcDistanceMeters(lat, lon, spotLat, spotLon),
                     isCafe: info.isCafe,
+                    isConvenience: info.isConvenience,
+                    isSupermarket: info.isSupermarket,
+                    isPharmacy: info.isPharmacy,
+                    isClothing: info.isClothing,
                 });
             }
             spots.sort((a, b) => a.distanceMeters - b.distanceMeters);
@@ -184,10 +188,19 @@ function buildFallbackReply(message, spokenSpots, characterId, coords) {
                 ? "まだGPSで現在地を読み込めていないよ。位置情報を許可するか、右上の📍ボタンで取得してみてね。"
                 : "うむ、まだGPSで現在地が読み込めておらぬぞ。位置情報を確かめるか、右上の📍を押してしばらく待ってくれ。";
         }
-        if ((0, searchConfig_1.isCafeQuery)(message)) {
+        const kind = (0, searchConfig_1.detectSpecialKind)(message);
+        if (kind) {
+            const labelMap = {
+                cafe: "コーヒー屋やカフェ",
+                convenience: "コンビニ",
+                supermarket: "スーパー",
+                pharmacy: "薬局やドラッグストア",
+                clothing: "服屋やアパレル",
+            };
+            const label = labelMap[kind];
             return characterId === "navi"
-                ? "近くでコーヒー屋やカフェが見つからなかったよ。少し範囲を広げるか、別のジャンルも聞いてみてね。"
-                : "うむ、このあたりではコーヒー屋や喫茶が見つからぬのう。別の条件でも尋ねてみるがよい。";
+                ? `近くで${label}が見つからなかったよ。少し範囲を広げるか、別のジャンルも聞いてみてね。`
+                : `うむ、このあたりでは${label}が見つからぬのう。別の条件でも尋ねてみるがよい。`;
         }
         return characterId === "navi"
             ? "まだ周辺を調べ切れていないみたいだよ。少し待つか、右上の📍ボタンで再検索してみてね。"

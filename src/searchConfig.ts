@@ -9,16 +9,20 @@ export interface SpotItem {
   lon: number;
   distanceMeters: number;
   isCafe?: boolean;
+  isConvenience?: boolean;
+  isSupermarket?: boolean;
+  isPharmacy?: boolean;
+  isClothing?: boolean;
 }
+
+export type SpecialSpotKind = "cafe" | "convenience" | "supermarket" | "pharmacy" | "clothing";
 
 export interface SearchRule {
   id: string;
   category: SpotCategory;
   label: string;
   messageTerms: string[];
-  nameTerms?: string[];
-  requireNameMatch?: boolean;
-  requireCafe?: boolean;
+  specialKind?: SpecialSpotKind;
 }
 
 export const MAX_SPOKEN_SPOTS = 2;
@@ -50,6 +54,84 @@ export const CAFE_KEYWORDS = [
   "上島珈琲",
   "猿田彦",
   "ブルーボトル",
+];
+
+export const CONVENIENCE_KEYWORDS = [
+  "コンビニ",
+  "convenience",
+  "セブン",
+  "セブンイレブン",
+  "7-eleven",
+  "ファミマ",
+  "ファミリーマート",
+  "lawson",
+  "ローソン",
+  "ミニストップ",
+  "セイコーマート",
+  "デイリーヤマザキ",
+];
+
+export const SUPERMARKET_KEYWORDS = [
+  "スーパー",
+  "スーパーマーケット",
+  "supermarket",
+  "grocery",
+  "食品館",
+  "生鮮",
+  "イオン",
+  "マックスバリュ",
+  "西友",
+  "ライフ",
+  "イトーヨーカドー",
+  "業務スーパー",
+  "成城石井",
+  "マルエツ",
+  "サミット",
+  "ヤオコー",
+  "ベルク",
+  "ハローデイ",
+  "サニー",
+  "マックス",
+];
+
+export const PHARMACY_KEYWORDS = [
+  "薬局",
+  "ドラッグストア",
+  "薬屋",
+  "pharmacy",
+  "drugstore",
+  "chemist",
+  "マツキヨ",
+  "マツモトキヨシ",
+  "ウエルシア",
+  "ツルハ",
+  "スギ薬局",
+  "サンドラッグ",
+  "ココカラファイン",
+  "コスモス",
+];
+
+export const CLOTHING_KEYWORDS = [
+  "服屋",
+  "洋服",
+  "アパレル",
+  "ファッション",
+  "衣料",
+  "clothes",
+  "clothing",
+  "apparel",
+  "fashion",
+  "ユニクロ",
+  "uniqlo",
+  "gu",
+  "ジーユー",
+  "しまむら",
+  "無印",
+  "zara",
+  "h&m",
+  "beams",
+  "ships",
+  "united arrows",
 ];
 
 export const FOOD_KEYWORDS = [
@@ -93,8 +175,35 @@ export const SEARCH_RULES: SearchRule[] = [
     category: "food",
     label: "カフェ・コーヒー",
     messageTerms: CAFE_KEYWORDS,
-    nameTerms: CAFE_KEYWORDS,
-    requireCafe: true,
+    specialKind: "cafe",
+  },
+  {
+    id: "convenience",
+    category: "facility",
+    label: "コンビニ",
+    messageTerms: CONVENIENCE_KEYWORDS,
+    specialKind: "convenience",
+  },
+  {
+    id: "pharmacy",
+    category: "facility",
+    label: "薬局・ドラッグストア",
+    messageTerms: PHARMACY_KEYWORDS,
+    specialKind: "pharmacy",
+  },
+  {
+    id: "supermarket",
+    category: "shop",
+    label: "スーパー",
+    messageTerms: SUPERMARKET_KEYWORDS,
+    specialKind: "supermarket",
+  },
+  {
+    id: "clothing",
+    category: "shop",
+    label: "服屋・アパレル",
+    messageTerms: CLOTHING_KEYWORDS,
+    specialKind: "clothing",
   },
   {
     id: "station",
@@ -138,44 +247,99 @@ export const SEARCH_RULES: SearchRule[] = [
   },
 ];
 
-export function isCafeTagsOrName(
-  name: string,
-  tags?: Record<string, string>
-): boolean {
-  const amenity = String(tags?.amenity || "").toLowerCase();
-  const cuisine = String(tags?.cuisine || "").toLowerCase();
-  if (amenity === "cafe" || cuisine.includes("coffee")) {
-    return true;
-  }
-  const lower = String(name || "").toLowerCase();
-  return CAFE_KEYWORDS.some((k) => lower.includes(k.toLowerCase()));
+function includesAnyTerm(text: string, terms: string[]): boolean {
+  const lower = String(text || "").toLowerCase();
+  return terms.some((t) => lower.includes(t.toLowerCase()));
 }
 
-export function classifyElement(
-  tags: Record<string, string>
-): { category: SpotCategory; label: string; isCafe: boolean } | null {
+export function isCafeTagsOrName(name: string, tags?: Record<string, string>): boolean {
+  const amenity = String(tags?.amenity || "").toLowerCase();
+  const cuisine = String(tags?.cuisine || "").toLowerCase();
+  if (amenity === "cafe" || cuisine.includes("coffee")) return true;
+  return includesAnyTerm(name, CAFE_KEYWORDS);
+}
+
+export function isConvenienceTagsOrName(name: string, tags?: Record<string, string>): boolean {
+  const amenity = String(tags?.amenity || "").toLowerCase();
+  const shop = String(tags?.shop || "").toLowerCase();
+  if (amenity === "convenience" || shop === "convenience") return true;
+  return includesAnyTerm(name, CONVENIENCE_KEYWORDS);
+}
+
+export function isSupermarketTagsOrName(name: string, tags?: Record<string, string>): boolean {
+  const shop = String(tags?.shop || "").toLowerCase();
+  if (shop === "supermarket" || shop === "grocery") return true;
+  return includesAnyTerm(name, SUPERMARKET_KEYWORDS);
+}
+
+export function isPharmacyTagsOrName(name: string, tags?: Record<string, string>): boolean {
+  const amenity = String(tags?.amenity || "").toLowerCase();
+  const shop = String(tags?.shop || "").toLowerCase();
+  if (amenity === "pharmacy" || shop === "chemist" || shop === "pharmacy") return true;
+  return includesAnyTerm(name, PHARMACY_KEYWORDS);
+}
+
+export function isClothingTagsOrName(name: string, tags?: Record<string, string>): boolean {
+  const shop = String(tags?.shop || "").toLowerCase();
+  if (["clothes", "fashion", "apparel", "shoes"].includes(shop)) return true;
+  return includesAnyTerm(name, CLOTHING_KEYWORDS);
+}
+
+export function classifyElement(tags: Record<string, string>): {
+  category: SpotCategory;
+  label: string;
+  isCafe: boolean;
+  isConvenience: boolean;
+  isSupermarket: boolean;
+  isPharmacy: boolean;
+  isClothing: boolean;
+} | null {
   const name = (tags["name:ja"] || tags.name || "").trim();
   if (!name) return null;
 
   const isCafe = isCafeTagsOrName(name, tags);
+  const isConvenience = isConvenienceTagsOrName(name, tags);
+  const isSupermarket = isSupermarketTagsOrName(name, tags);
+  const isPharmacy = isPharmacyTagsOrName(name, tags);
+  const isClothing = isClothingTagsOrName(name, tags);
+
+  const flags = {
+    isCafe,
+    isConvenience,
+    isSupermarket,
+    isPharmacy,
+    isClothing,
+  };
 
   if (tags.railway === "station" || tags.station === "subway") {
-    return { category: "station", label: "駅", isCafe: false };
+    return { category: "station", label: "駅", ...flags };
   }
   if (tags.highway === "bus_stop" || tags.public_transport === "stop_position") {
-    return { category: "bus", label: "バス停", isCafe: false };
+    return { category: "bus", label: "バス停", ...flags };
+  }
+  if (isConvenience) {
+    return { category: "facility", label: "コンビニ", ...flags };
+  }
+  if (isPharmacy) {
+    return { category: "facility", label: "薬局", ...flags };
+  }
+  if (isSupermarket) {
+    return { category: "shop", label: "スーパー", ...flags };
+  }
+  if (isClothing) {
+    return { category: "shop", label: "服屋", ...flags };
   }
   if (tags.amenity === "cafe" || isCafe) {
-    return { category: "food", label: isCafe ? "カフェ" : "飲食", isCafe: true };
+    return { category: "food", label: "カフェ", ...flags };
   }
   if (tags.amenity === "restaurant" || tags.amenity === "fast_food") {
-    return { category: "food", label: "飲食", isCafe: false };
+    return { category: "food", label: "飲食", ...flags };
   }
   if (tags.shop) {
-    return { category: "shop", label: "買い物", isCafe: false };
+    return { category: "shop", label: "買い物", ...flags };
   }
   if (tags.amenity === "convenience" || tags.amenity === "pharmacy" || tags.amenity === "bank") {
-    return { category: "facility", label: "施設", isCafe: false };
+    return { category: "facility", label: "施設", ...flags };
   }
   return null;
 }
@@ -197,29 +361,49 @@ export function parseCategories(input: unknown): SpotCategory[] {
   return result;
 }
 
+export function detectSpecialKind(message: string): SpecialSpotKind | null {
+  const rule = matchSearchRule(message);
+  return rule?.specialKind || null;
+}
+
 export function isCafeQuery(message: string): boolean {
-  const lower = String(message || "").toLowerCase();
-  return CAFE_KEYWORDS.some((k) => lower.includes(k.toLowerCase()));
+  return detectSpecialKind(message) === "cafe";
 }
 
 export function matchSearchRule(message: string): SearchRule | null {
   const lower = String(message || "").toLowerCase();
   for (const rule of SEARCH_RULES) {
-    if (rule.messageTerms.some((term) => lower.includes(term.toLowerCase()))) {
+    if (includesAnyTerm(lower, rule.messageTerms)) {
       return rule;
     }
   }
   return null;
 }
 
+function matchesSpecialKind(spot: SpotItem, kind: SpecialSpotKind): boolean {
+  switch (kind) {
+    case "cafe":
+      return Boolean(spot.isCafe) || isCafeTagsOrName(spot.name);
+    case "convenience":
+      return Boolean(spot.isConvenience) || isConvenienceTagsOrName(spot.name);
+    case "supermarket":
+      return Boolean(spot.isSupermarket) || isSupermarketTagsOrName(spot.name);
+    case "pharmacy":
+      return Boolean(spot.isPharmacy) || isPharmacyTagsOrName(spot.name);
+    case "clothing":
+      return Boolean(spot.isClothing) || isClothingTagsOrName(spot.name);
+  }
+}
+
 export function prioritizeSpots(message: string, spots: SpotItem[]): SpotItem[] {
   const lower = String(message || "").toLowerCase();
   if (spots.length === 0) return spots;
 
-  if (isCafeQuery(lower)) {
-    const cafes = spots.filter((s) => Boolean(s.isCafe) || isCafeTagsOrName(s.name));
-    const others = spots.filter((s) => !(Boolean(s.isCafe) || isCafeTagsOrName(s.name)));
-    return [...cafes, ...others];
+  const specialKind = detectSpecialKind(lower);
+  if (specialKind) {
+    const matched = spots.filter((s) => matchesSpecialKind(s, specialKind));
+    const others = spots.filter((s) => !matchesSpecialKind(s, specialKind));
+    return [...matched, ...others];
   }
 
   const terms = FOOD_KEYWORDS.filter((k) => lower.includes(k.toLowerCase())).map((k) =>
@@ -241,10 +425,9 @@ export function prioritizeSpots(message: string, spots: SpotItem[]): SpotItem[] 
 }
 
 export function selectSpokenSpots(message: string, spots: SpotItem[]): SpotItem[] {
-  if (isCafeQuery(message)) {
-    return spots
-      .filter((s) => Boolean(s.isCafe) || isCafeTagsOrName(s.name))
-      .slice(0, MAX_SPOKEN_SPOTS);
+  const specialKind = detectSpecialKind(message);
+  if (specialKind) {
+    return spots.filter((s) => matchesSpecialKind(s, specialKind)).slice(0, MAX_SPOKEN_SPOTS);
   }
 
   const rule = matchSearchRule(message);
