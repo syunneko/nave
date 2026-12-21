@@ -15,7 +15,16 @@ export interface SpotItem {
   isClothing?: boolean;
 }
 
-export type SpecialSpotKind = "cafe" | "convenience" | "supermarket" | "pharmacy" | "clothing";
+export type SpecialSpotKind =
+  | "cafe"
+  | "convenience"
+  | "supermarket"
+  | "pharmacy"
+  | "clothing"
+  | "udon"
+  | "soba"
+  | "ramen"
+  | "burger";
 
 export interface SearchRule {
   id: string;
@@ -134,19 +143,28 @@ export const CLOTHING_KEYWORDS = [
   "united arrows",
 ];
 
-export const FOOD_KEYWORDS = [
-  ...CAFE_KEYWORDS,
+export const UDON_KEYWORDS = [
   "うどん",
   "udon",
-  "そば",
-  "蕎麦",
-  "soba",
-  "ハンバーガー",
-  "バーガー",
-  "burger",
-  "ラーメン",
-  "らーめん",
-  "ramen",
+  "讃岐",
+  "資さん",
+  "丸亀",
+  "ウエスト",
+  "牧のうどん",
+];
+
+export const SOBA_KEYWORDS = ["そば", "蕎麦", "soba"];
+
+export const RAMEN_KEYWORDS = ["ラーメン", "らーめん", "ramen"];
+
+export const BURGER_KEYWORDS = ["ハンバーガー", "バーガー", "burger"];
+
+export const FOOD_KEYWORDS = [
+  ...CAFE_KEYWORDS,
+  ...UDON_KEYWORDS,
+  ...SOBA_KEYWORDS,
+  ...RAMEN_KEYWORDS,
+  ...BURGER_KEYWORDS,
   "寿司",
   "すし",
   "sushi",
@@ -176,6 +194,34 @@ export const SEARCH_RULES: SearchRule[] = [
     label: "カフェ・コーヒー",
     messageTerms: CAFE_KEYWORDS,
     specialKind: "cafe",
+  },
+  {
+    id: "udon",
+    category: "food",
+    label: "うどん",
+    messageTerms: UDON_KEYWORDS,
+    specialKind: "udon",
+  },
+  {
+    id: "soba",
+    category: "food",
+    label: "そば",
+    messageTerms: SOBA_KEYWORDS,
+    specialKind: "soba",
+  },
+  {
+    id: "ramen",
+    category: "food",
+    label: "ラーメン",
+    messageTerms: RAMEN_KEYWORDS,
+    specialKind: "ramen",
+  },
+  {
+    id: "burger",
+    category: "food",
+    label: "ハンバーガー",
+    messageTerms: BURGER_KEYWORDS,
+    specialKind: "burger",
   },
   {
     id: "convenience",
@@ -392,6 +438,14 @@ function matchesSpecialKind(spot: SpotItem, kind: SpecialSpotKind): boolean {
       return Boolean(spot.isPharmacy) || isPharmacyTagsOrName(spot.name);
     case "clothing":
       return Boolean(spot.isClothing) || isClothingTagsOrName(spot.name);
+    case "udon":
+      return includesAnyTerm(spot.name, UDON_KEYWORDS);
+    case "soba":
+      return includesAnyTerm(spot.name, SOBA_KEYWORDS);
+    case "ramen":
+      return includesAnyTerm(spot.name, RAMEN_KEYWORDS);
+    case "burger":
+      return includesAnyTerm(spot.name, BURGER_KEYWORDS);
   }
 }
 

@@ -196,6 +196,10 @@ function buildFallbackReply(message, spokenSpots, characterId, coords) {
                 supermarket: "スーパー",
                 pharmacy: "薬局やドラッグストア",
                 clothing: "服屋やアパレル",
+                udon: "うどん屋",
+                soba: "そば屋",
+                ramen: "ラーメン屋",
+                burger: "ハンバーガー屋",
             };
             const label = labelMap[kind];
             return characterId === "navi"

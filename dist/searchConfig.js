@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.SEARCH_RULES = exports.FOOD_KEYWORDS = exports.CLOTHING_KEYWORDS = exports.PHARMACY_KEYWORDS = exports.SUPERMARKET_KEYWORDS = exports.CONVENIENCE_KEYWORDS = exports.CAFE_KEYWORDS = exports.VALID_CATEGORIES = exports.MAX_SPOKEN_SPOTS = void 0;
+exports.SEARCH_RULES = exports.FOOD_KEYWORDS = exports.BURGER_KEYWORDS = exports.RAMEN_KEYWORDS = exports.SOBA_KEYWORDS = exports.UDON_KEYWORDS = exports.CLOTHING_KEYWORDS = exports.PHARMACY_KEYWORDS = exports.SUPERMARKET_KEYWORDS = exports.CONVENIENCE_KEYWORDS = exports.CAFE_KEYWORDS = exports.VALID_CATEGORIES = exports.MAX_SPOKEN_SPOTS = void 0;
 exports.isCafeTagsOrName = isCafeTagsOrName;
 exports.isConvenienceTagsOrName = isConvenienceTagsOrName;
 exports.isSupermarketTagsOrName = isSupermarketTagsOrName;
@@ -115,19 +115,24 @@ exports.CLOTHING_KEYWORDS = [
     "ships",
     "united arrows",
 ];
-exports.FOOD_KEYWORDS = [
-    ...exports.CAFE_KEYWORDS,
+exports.UDON_KEYWORDS = [
     "うどん",
     "udon",
-    "そば",
-    "蕎麦",
-    "soba",
-    "ハンバーガー",
-    "バーガー",
-    "burger",
-    "ラーメン",
-    "らーめん",
-    "ramen",
+    "讃岐",
+    "資さん",
+    "丸亀",
+    "ウエスト",
+    "牧のうどん",
+];
+exports.SOBA_KEYWORDS = ["そば", "蕎麦", "soba"];
+exports.RAMEN_KEYWORDS = ["ラーメン", "らーめん", "ramen"];
+exports.BURGER_KEYWORDS = ["ハンバーガー", "バーガー", "burger"];
+exports.FOOD_KEYWORDS = [
+    ...exports.CAFE_KEYWORDS,
+    ...exports.UDON_KEYWORDS,
+    ...exports.SOBA_KEYWORDS,
+    ...exports.RAMEN_KEYWORDS,
+    ...exports.BURGER_KEYWORDS,
     "寿司",
     "すし",
     "sushi",
@@ -156,6 +161,34 @@ exports.SEARCH_RULES = [
         label: "カフェ・コーヒー",
         messageTerms: exports.CAFE_KEYWORDS,
         specialKind: "cafe",
+    },
+    {
+        id: "udon",
+        category: "food",
+        label: "うどん",
+        messageTerms: exports.UDON_KEYWORDS,
+        specialKind: "udon",
+    },
+    {
+        id: "soba",
+        category: "food",
+        label: "そば",
+        messageTerms: exports.SOBA_KEYWORDS,
+        specialKind: "soba",
+    },
+    {
+        id: "ramen",
+        category: "food",
+        label: "ラーメン",
+        messageTerms: exports.RAMEN_KEYWORDS,
+        specialKind: "ramen",
+    },
+    {
+        id: "burger",
+        category: "food",
+        label: "ハンバーガー",
+        messageTerms: exports.BURGER_KEYWORDS,
+        specialKind: "burger",
     },
     {
         id: "convenience",
@@ -354,6 +387,14 @@ function matchesSpecialKind(spot, kind) {
             return Boolean(spot.isPharmacy) || isPharmacyTagsOrName(spot.name);
         case "clothing":
             return Boolean(spot.isClothing) || isClothingTagsOrName(spot.name);
+        case "udon":
+            return includesAnyTerm(spot.name, exports.UDON_KEYWORDS);
+        case "soba":
+            return includesAnyTerm(spot.name, exports.SOBA_KEYWORDS);
+        case "ramen":
+            return includesAnyTerm(spot.name, exports.RAMEN_KEYWORDS);
+        case "burger":
+            return includesAnyTerm(spot.name, exports.BURGER_KEYWORDS);
     }
 }
 function prioritizeSpots(message, spots) {

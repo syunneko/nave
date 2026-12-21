@@ -264,6 +264,10 @@ function buildFallbackReply(
         supermarket: "スーパー",
         pharmacy: "薬局やドラッグストア",
         clothing: "服屋やアパレル",
+        udon: "うどん屋",
+        soba: "そば屋",
+        ramen: "ラーメン屋",
+        burger: "ハンバーガー屋",
       } as const;
       const label = labelMap[kind];
       return characterId === "navi"
