@@ -195,10 +195,15 @@
     const list = $("spotsList");
     if (!list) return;
 
+    const source =
+      Array.isArray(state.allSpots) && state.allSpots.length > 0
+        ? state.allSpots
+        : state.spots || [];
+
     const items = (
       state.activeCategory === "all"
-        ? state.spots
-        : state.spots.filter((s) => s.category === state.activeCategory)
+        ? source
+        : source.filter((s) => s.category === state.activeCategory)
     ).slice(0, MAX_PANEL_SPOTS);
 
     if (items.length === 0) {
@@ -215,6 +220,25 @@
         </li>`
       )
       .join("");
+  }
+
+  function storeSpots(fetched, { replaceAll = false } = {}) {
+    if (!Array.isArray(fetched) || fetched.length === 0) return;
+
+    const base = replaceAll ? [] : Array.isArray(state.allSpots) ? state.allSpots : [];
+    const map = new Map();
+    for (const item of [...base, ...fetched]) {
+      if (!item) continue;
+      const key = item.id ? `${item.category}:${item.id}` : `${item.category}:${item.name}`;
+      map.set(key, item);
+    }
+
+    const merged = Array.from(map.values()).sort(
+      (a, b) => (Number(a.distanceMeters) || 0) - (Number(b.distanceMeters) || 0)
+    );
+    state.allSpots = merged;
+    state.spots = merged;
+    renderSpots();
   }
 
   function formatSpeechText(text) {
@@ -358,9 +382,8 @@
           try {
             const fetched = await window.KoiApi.fetchNearbySpots(coords);
             if (Array.isArray(fetched) && fetched.length > 0) {
-              state.spots = fetched;
+              storeSpots(fetched, { replaceAll: true });
               foundSpots = fetched;
-              renderSpots();
               if (badge) badge.textContent = `取得完了（${foundSpots.length}件）`;
               break;
             }
@@ -651,7 +674,7 @@
     const isNavi = state.characterId === "navi";
     const dest = search.pickDestinationSpot
       ? search.pickDestinationSpot(message, state)
-      : state.spots?.[0] || null;
+      : state.lastSpokenSpots?.[0] || state.spots?.[0] || null;
 
     if (!dest) {
       const msg = isNavi
@@ -726,23 +749,31 @@
       if ($("userBubble")) $("userBubble").textContent = trimmed;
       sprite.setMode("thinking");
 
+      // 1) 行き先案内モード：直前の案内候補（lastSpokenSpots）を優先して再検索しない
       if (detectGoIntent(trimmed)) {
         await openGuideMapForMessage(trimmed);
         return;
       }
 
+      // 2) 新規・別項目の周辺検索モード：全件プール（allSpots）を基準にし、無ければ再取得
       const categories = search.detectRequestedCategories
         ? search.detectRequestedCategories(trimmed)
         : [];
       let coords = state.coords || null;
+
+      const sourcePool =
+        Array.isArray(state.allSpots) && state.allSpots.length > 0
+          ? state.allSpots
+          : state.spots || [];
+
       let panelSpots =
         categories.length > 0
-          ? (search.prioritizeSpotsByMessage
-              ? search.prioritizeSpotsByMessage(
-                  state.spots.filter((s) => categories.includes(s.category)),
-                  trimmed
-                )
-              : state.spots.filter((s) => categories.includes(s.category)))
+          ? search.prioritizeSpotsByMessage
+            ? search.prioritizeSpotsByMessage(
+                sourcePool.filter((s) => categories.includes(s.category)),
+                trimmed
+              )
+            : sourcePool.filter((s) => categories.includes(s.category))
           : [];
 
       const needsReacquire = categories.length > 0 && (!coords || panelSpots.length === 0);
@@ -750,8 +781,8 @@
       if (needsReacquire) {
         const notice =
           state.characterId === "navi"
-            ? "今チェックしてるよ！GPSを確認中だからちょっと待ってね。"
-            : "うむ、話しかけると今調べておるぞ。GPSを確かめておるゆえ、しばし待て。";
+            ? "別の条件もチェックしてるよ！GPSを確認中だからちょっと待ってね。"
+            : "うむ、別の手がかりも調べておるぞ。GPSを確かめておるゆえ、しばし待て。";
         if ($("koiReply")) $("koiReply").textContent = notice;
         if (badge) badge.textContent = "GPS再取得＆検索中…";
         speak(notice, { cancelPrevious: true, dedupMs: 5000 });
@@ -760,13 +791,12 @@
         if (coords) {
           try {
             const fetched = await window.KoiApi.fetchNearbySpots(coords, categories);
-            const filtered = fetched.filter((s) => categories.includes(s.category));
-            panelSpots = search.prioritizeSpotsByMessage
-              ? search.prioritizeSpotsByMessage(filtered, trimmed)
-              : filtered;
-            if (panelSpots.length > 0) {
-              state.spots = panelSpots;
-              renderSpots();
+            if (Array.isArray(fetched) && fetched.length > 0) {
+              storeSpots(fetched);
+              const filtered = fetched.filter((s) => categories.includes(s.category));
+              panelSpots = search.prioritizeSpotsByMessage
+                ? search.prioritizeSpotsByMessage(filtered, trimmed)
+                : filtered;
             }
           } catch (err) {
             console.warn("targeted places fetch failed:", err);
@@ -787,8 +817,7 @@
         });
 
         if (Array.isArray(data.spots) && data.spots.length > 0) {
-          state.spots = data.spots;
-          renderSpots();
+          storeSpots(data.spots);
         }
 
         const replySpoken =
