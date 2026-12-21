@@ -49,10 +49,10 @@
 
       for (let i = 0; i < px.length; i += 4) {
         const maxC = Math.max(px[i], px[i + 1], px[i + 2]);
-        if (maxC < 26) {
+        if (maxC < 18) {
           px[i + 3] = 0;
-        } else if (maxC < 52) {
-          px[i + 3] = Math.round(((maxC - 26) / 26) * 255);
+        } else if (maxC < 40) {
+          px[i + 3] = Math.round(((maxC - 18) / 22) * 255);
         }
       }
       octx.putImageData(data, 0, 0);
