@@ -389,12 +389,18 @@ async function callGeminiDirect(
 function buildFallbackReply(
   _message: string,
   spokenSpots: SpotItem[],
-  characterId: CharacterId
+  characterId: CharacterId,
+  coords: { lat: number; lon: number } | null
 ): string {
   if (spokenSpots.length === 0) {
+    if (!coords) {
+      return characterId === "navi"
+        ? "まだGPSで現在地を読み込めていないよ。位置情報を許可するか、右上の📍ボタンで取得してみてね。"
+        : "うむ、まだGPSで現在地が読み込めておらぬぞ。位置情報を確かめるか、右上の📍を押してしばらく待ってくれ。";
+    }
     return characterId === "navi"
-      ? "まだ周辺の手がかりが見つからないよ。駅やうどん、そば、コーヒーなど教えてね。"
-      : "うむ、今のところ周辺の手がかりが見当たらぬ。駅やうどん、そば、コーヒーなど知りたいものを告げてみるのじゃ。";
+      ? "まだ周辺を調べ切れていないみたいだよ。少し待つか、右上の📍ボタンで再検索してみてね。"
+      : "うむ、まだ周辺を調べ切れておらぬようじゃ。少し待つか、右上の📍でもう一度調べてみてくれ。";
   }
 
   const summary = spokenSpots
@@ -618,7 +624,7 @@ app.post("/api/chat", async (req: Request, res: Response) => {
     console.warn("[/api/chat] Gemini fallback:", err);
     return res.json({
       source: "fallback",
-      reply: buildFallbackReply(message, spokenSpots, characterId),
+      reply: buildFallbackReply(message, spokenSpots, characterId, coords),
       spots: orderedSpots,
       spokenSpots,
     });

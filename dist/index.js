@@ -64,6 +64,9 @@ const placesCache = new Map();
 const tileCache = new Map();
 app.use(express_1.default.json({ limit: "1mb" }));
 app.use(express_1.default.static(path_1.default.join(process.cwd(), "public")));
+function normalizeCharacterId(input) {
+    return input === "navi" ? "navi" : "koi";
+}
 function calcDistanceMeters(lat1, lon1, lat2, lon2) {
     const R = 6371000;
     const toRad = (deg) => (deg * Math.PI) / 180;
@@ -240,13 +243,21 @@ function buildGeminiHeaders(apiKey) {
         "x-goog-api-key": apiKey.trim(),
     };
 }
-async function callGeminiDirect(message, history, coords, spokenSpots) {
+async function callGeminiDirect(message, history, coords, spokenSpots, characterId) {
     if (!GEMINI_API_KEY) {
         throw new Error("GEMINI_API_KEY is not configured");
     }
+    const personaLines = characterId === "navi"
+        ? [
+            "あなたは『Koi Navi』の案内キャラクター『案内ナビくん』じゃ。",
+            "明るく親しみやすいナビゲート口調（「〜だよ」「〜だね」「〜しよう！」）で、短くテンポよく案内せよ。",
+        ]
+        : [
+            "あなたは『Koi Navi』の威厳ある長老の錦鯉じゃ。",
+            "語尾は「〜じゃ」「〜ぞ」「〜うむ」など落ち着いた長老口調にしつつ、簡潔で分かりやすく案内せよ。",
+        ];
     const systemInstruction = [
-        "あなたは『Koi Navi』の威厳ある長老の錦鯉じゃ。",
-        "語尾は「〜じゃ」「〜ぞ」「〜うむ」など落ち着いた長老口調にしつつ、簡潔で分かりやすく案内せよ。",
+        ...personaLines,
         "キャラとして説明・案内するお店や施設は、必ず2つまでに絞ること。",
         "距離は音声読み上げで誤読されないよう「約120メートル」のように表記し、「m」と略さないこと。",
         "渡された説明候補から質問に合うものを優先して教え、周辺候補が空の場合は無理に店名を捏造しないこと。",
@@ -296,15 +307,24 @@ async function callGeminiDirect(message, history, coords, spokenSpots) {
     }
     return reply;
 }
-function buildFallbackReply(_message, spokenSpots) {
+function buildFallbackReply(_message, spokenSpots, characterId, coords) {
     if (spokenSpots.length === 0) {
-        return "うむ、今のところ周辺の手がかりが見当たらぬ。駅やうどん、そば、コーヒーなど知りたいものを告げてみるのじゃ。";
+        if (!coords) {
+            return characterId === "navi"
+                ? "まだGPSで現在地を読み込めていないよ。位置情報を許可するか、右上の📍ボタンで取得してみてね。"
+                : "うむ、まだGPSで現在地が読み込めておらぬぞ。位置情報を確かめるか、右上の📍を押してしばらく待ってくれ。";
+        }
+        return characterId === "navi"
+            ? "まだ周辺を調べ切れていないみたいだよ。少し待つか、右上の📍ボタンで再検索してみてね。"
+            : "うむ、まだ周辺を調べ切れておらぬようじゃ。少し待つか、右上の📍でもう一度調べてみてくれ。";
     }
     const summary = spokenSpots
         .slice(0, MAX_SPOKEN_SPOTS)
         .map((s) => `${s.name}（${s.categoryLabel}・約${s.distanceMeters}メートル）`)
         .join("、");
-    return `うむ、話に合うところを2つ挙げるなら ${summary} じゃな。`;
+    return characterId === "navi"
+        ? `近くのおすすめを2つ見つけたよ：${summary}。`
+        : `うむ、話に合うところを2つ挙げるなら ${summary} じゃな。`;
 }
 app.get("/api/health", (_req, res) => {
     res.json({
@@ -441,6 +461,7 @@ app.post("/api/chat", async (req, res) => {
     if (!message) {
         return res.status(400).json({ error: "message is required" });
     }
+    const characterId = normalizeCharacterId(body.characterId);
     const coords = body.coords &&
         typeof body.coords.lat === "number" &&
         typeof body.coords.lon === "number" &&
@@ -462,7 +483,7 @@ app.post("/api/chat", async (req, res) => {
     const orderedSpots = prioritizeSpots(message, spots);
     const spokenSpots = selectSpokenSpots(message, orderedSpots);
     try {
-        const reply = await callGeminiDirect(message, Array.isArray(body.history) ? body.history : [], coords, spokenSpots);
+        const reply = await callGeminiDirect(message, Array.isArray(body.history) ? body.history : [], coords, spokenSpots, characterId);
         return res.json({
             source: "gemini",
             reply,
@@ -474,7 +495,7 @@ app.post("/api/chat", async (req, res) => {
         console.warn("[/api/chat] Gemini fallback:", err);
         return res.json({
             source: "fallback",
-            reply: buildFallbackReply(message, spokenSpots),
+            reply: buildFallbackReply(message, spokenSpots, characterId, coords),
             spots: orderedSpots,
             spokenSpots,
         });
