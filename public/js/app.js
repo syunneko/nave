@@ -16,6 +16,7 @@
         id: "koi",
         name: "長老・錦鯉",
         sheetSrc: "./assets/KoiAI.png",
+        fallbackSheetSrc: "./assets/KoiAI.png",
         cols: 8,
         rows: 4,
         transparentBlack: true,
@@ -47,6 +48,7 @@
   });
 
   let recognition = null;
+  let voiceStartTimer = null;
   let excitedTimer = null;
   let speakTimer = null;
   let audioUnlocked = false;
@@ -86,6 +88,13 @@
     if (speakTimer) {
       clearTimeout(speakTimer);
       speakTimer = null;
+    }
+  }
+
+  function clearVoiceStartTimer() {
+    if (voiceStartTimer) {
+      clearTimeout(voiceStartTimer);
+      voiceStartTimer = null;
     }
   }
 
@@ -151,14 +160,26 @@
       btn.classList.toggle("is-active", btn.dataset.char === profile.id);
     });
 
-    sprite.setSheet({
-      sheetSrc: profile.sheetSrc,
-      cols: profile.cols,
-      rows: profile.rows,
-      transparentBlack: profile.transparentBlack,
-      scaleRatio: profile.scaleRatio,
-      animations: profile.animations,
-    });
+    const applySheet = (src) => {
+      sprite.setSheet({
+        sheetSrc: src,
+        cols: profile.cols,
+        rows: profile.rows,
+        transparentBlack: profile.transparentBlack,
+        scaleRatio: profile.scaleRatio,
+        animations: profile.animations,
+      });
+    };
+
+    const probe = new Image();
+    probe.onload = () => applySheet(profile.sheetSrc);
+    probe.onerror = () => {
+      console.warn("[KoiNavi] sheet load failed:", profile.sheetSrc);
+      const badge = $("statusBadge");
+      if (badge) badge.textContent = `画像読込失敗: ${profile.sheetSrc}`;
+      applySheet(profile.fallbackSheetSrc || "./assets/KoiAI.png");
+    };
+    probe.src = profile.sheetSrc;
 
     if (announce) {
       speak(profile.greeting, { cancelPrevious: true, dedupMs: 1000 });
@@ -749,13 +770,11 @@
       if ($("userBubble")) $("userBubble").textContent = trimmed;
       sprite.setMode("thinking");
 
-      // 1) 行き先案内モード：直前の案内候補（lastSpokenSpots）を優先して再検索しない
       if (detectGoIntent(trimmed)) {
         await openGuideMapForMessage(trimmed);
         return;
       }
 
-      // 2) 新規・別項目の周辺検索モード：全件プール（allSpots）を基準にし、無ければ再取得
       const categories = search.detectRequestedCategories
         ? search.detectRequestedCategories(trimmed)
         : [];
@@ -857,16 +876,17 @@
     }
   }
 
-  function initVoice() {
+  function createRecognition() {
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SR) return;
+    if (!SR) return null;
 
-    recognition = new SR();
-    recognition.lang = "ja-JP";
-    recognition.interimResults = false;
-    recognition.maxAlternatives = 1;
+    const rec = new SR();
+    rec.lang = "ja-JP";
+    rec.continuous = false;
+    rec.interimResults = false;
+    rec.maxAlternatives = 1;
 
-    recognition.onstart = () => {
+    rec.onstart = () => {
       setMicListening(true);
       sprite.setMode("thinking");
       if ($("userBubble")) {
@@ -874,19 +894,25 @@
       }
     };
 
-    recognition.onresult = (e) => {
+    rec.onresult = (e) => {
       const text = e.results?.[0]?.[0]?.transcript || "";
       setMicListening(false);
       try {
-        recognition.stop();
+        rec.abort();
       } catch {
         // ignore
+      }
+      if (recognition === rec) {
+        recognition = null;
       }
       if (text) askKoi(text);
     };
 
-    recognition.onerror = (e) => {
+    rec.onerror = (e) => {
       setMicListening(false);
+      if (recognition === rec) {
+        recognition = null;
+      }
       const badge = $("statusBadge");
       if (badge) {
         badge.textContent =
@@ -894,21 +920,36 @@
             ? "マイクの許可をオンにしてください"
             : e.error === "no-speech"
             ? "声が聞き取れませんでした"
+            : e.error === "aborted"
+            ? "音声認識をリセットしました（もう一度押してください）"
             : `音声認識エラー (${e.error})`;
       }
       if (!state.isSpeaking) sprite.setMode("idle");
     };
 
-    recognition.onend = () => {
+    rec.onend = () => {
       setMicListening(false);
+      if (recognition === rec) {
+        recognition = null;
+      }
       if (!state.isSpeaking) sprite.setMode("idle");
     };
+
+    return rec;
+  }
+
+  function initVoice() {
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) return;
+    recognition = null;
   }
 
   function toggleVoice() {
     unlockSpeech();
+    clearVoiceStartTimer();
 
-    if (!recognition) {
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) {
       $("chatInput")?.focus();
       alert("このブラウザは音声認識非対応です。下の入力欄から質問してください。");
       return;
@@ -916,21 +957,46 @@
 
     stopSpeech();
 
-    if (state.isListening) {
+    if (state.isListening && recognition) {
+      const current = recognition;
+      recognition = null;
+      setMicListening(false);
       try {
-        recognition.stop();
+        current.abort();
       } catch {
-        setMicListening(false);
+        // ignore
       }
+      if (!state.isSpeaking) sprite.setMode("idle");
       return;
     }
 
-    try {
-      recognition.start();
-    } catch {
-      setMicListening(false);
-      sprite.setMode("idle");
+    if (recognition) {
+      try {
+        recognition.abort();
+      } catch {
+        // ignore
+      }
+      recognition = null;
     }
+
+    const nextRec = createRecognition();
+    if (!nextRec) return;
+    recognition = nextRec;
+
+    voiceStartTimer = setTimeout(() => {
+      voiceStartTimer = null;
+      if (recognition !== nextRec) return;
+      try {
+        nextRec.start();
+      } catch (err) {
+        console.warn("SpeechRecognition start failed:", err);
+        recognition = null;
+        setMicListening(false);
+        const badge = $("statusBadge");
+        if (badge) badge.textContent = "マイク起動に失敗しました。もう一度押してください。";
+        if (!state.isSpeaking) sprite.setMode("idle");
+      }
+    }, 120);
   }
 
   function submitInput() {
