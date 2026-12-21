@@ -53,6 +53,7 @@
   let excitedTimer = null;
   let speakTimer = null;
   let speakGuardTimer = null;
+  let speakRetryTimer = null;
   let audioUnlocked = false;
   let locateInFlight = null;
   let refreshInFlight = null;
@@ -70,6 +71,11 @@
   function isIOSWebKit() {
     const ua = navigator.userAgent || "";
     return /iP(hone|ad|od)/i.test(ua) && /WebKit/i.test(ua);
+  }
+
+  function isMobileDevice() {
+    const ua = navigator.userAgent || "";
+    return /Android|iP(hone|ad|od)|Mobile/i.test(ua);
   }
 
   function sleep(ms) {
@@ -98,6 +104,13 @@
     }
   }
 
+  function clearSpeakRetryTimer() {
+    if (speakRetryTimer) {
+      clearTimeout(speakRetryTimer);
+      speakRetryTimer = null;
+    }
+  }
+
   function clearSpeakGuardTimer() {
     if (speakGuardTimer) {
       clearTimeout(speakGuardTimer);
@@ -112,13 +125,13 @@
     }
   }
 
-  function unlockSpeech() {
+  function unlockSpeech(force = false) {
     if (!("speechSynthesis" in window)) return;
     try {
       if (window.speechSynthesis.paused) {
         window.speechSynthesis.resume();
       }
-      if (!audioUnlocked) {
+      if (!audioUnlocked || force) {
         const u = new SpeechSynthesisUtterance(" ");
         u.lang = "ja-JP";
         u.volume = 0.01;
@@ -293,13 +306,14 @@
 
   function stopSpeech() {
     clearSpeakTimer();
+    clearSpeakRetryTimer();
     clearSpeakGuardTimer();
     speechSeq += 1;
     state.isSpeaking = false;
     activeUtterance = null;
     if ("speechSynthesis" in window) {
       try {
-        if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
+        if (!isMobileDevice() && (window.speechSynthesis.speaking || window.speechSynthesis.pending)) {
           window.speechSynthesis.cancel();
         }
       } catch {
@@ -347,14 +361,17 @@
     }
 
     clearSpeakTimer();
+    clearSpeakRetryTimer();
     clearSpeakGuardTimer();
     const mySeq = ++speechSeq;
     lastSpokenText = cleaned;
     lastSpokenAt = now;
     const profile = getCharacterProfile();
+    const mobile = isMobileDevice();
 
     const finishSpeak = () => {
       if (mySeq !== speechSeq) return;
+      clearSpeakRetryTimer();
       clearSpeakGuardTimer();
       state.isSpeaking = false;
       activeUtterance = null;
@@ -362,7 +379,7 @@
       if (onDone) onDone();
     };
 
-    const startUtterance = () => {
+    const enqueueUtterance = (isRetry = false) => {
       if (mySeq !== speechSeq) return;
       try {
         if (window.speechSynthesis.paused) {
@@ -379,15 +396,31 @@
         utter.onstart = () => {
           if (mySeq !== speechSeq) return;
           started = true;
+          clearSpeakRetryTimer();
           clearExcitedTimer();
           state.isSpeaking = true;
           sprite.setMode("speaking");
         };
         utter.onend = finishSpeak;
-        utter.onerror = finishSpeak;
+        utter.onerror = () => {
+          if (!mobile || isRetry) finishSpeak();
+        };
 
         activeUtterance = utter;
         window.speechSynthesis.speak(utter);
+
+        // スマホでonstartが落ちる場合に一度だけresume＋再投入で救済
+        if (mobile && !isRetry) {
+          speakRetryTimer = setTimeout(() => {
+            if (mySeq !== speechSeq || started) return;
+            try {
+              window.speechSynthesis.resume();
+              enqueueUtterance(true);
+            } catch {
+              // ignore
+            }
+          }, 420);
+        }
 
         const estimatedMs = Math.min(18000, Math.max(3500, cleaned.length * 160));
         speakGuardTimer = setTimeout(() => {
@@ -402,14 +435,15 @@
     };
 
     try {
-      if (cancelPrevious && (window.speechSynthesis.speaking || window.speechSynthesis.pending)) {
+      // スマホではcancel()連打がキューを壊すため、PCのみキャンセルする
+      if (!mobile && cancelPrevious && (window.speechSynthesis.speaking || window.speechSynthesis.pending)) {
         window.speechSynthesis.cancel();
-        speakTimer = setTimeout(startUtterance, 140);
+        speakTimer = setTimeout(() => enqueueUtterance(false), 140);
       } else {
-        startUtterance();
+        enqueueUtterance(false);
       }
     } catch {
-      startUtterance();
+      enqueueUtterance(false);
     }
   }
 
@@ -965,15 +999,18 @@
 
     rec.onerror = (e) => {
       const badge = $("statusBadge");
+      const permBlocked = e.error === "not-allowed" || e.error === "service-not-allowed";
       if (badge) {
-        badge.textContent =
-          e.error === "not-allowed" || e.error === "service-not-allowed"
-            ? "マイク権限がオフ/リセットされています。Safariの設定を確認してください。"
-            : e.error === "no-speech"
-            ? "声が聞き取れませんでした"
-            : `音声認識エラー (${e.error})`;
+        badge.textContent = permBlocked
+          ? "マイク権限が制限されています。下の入力欄をお使いください。"
+          : e.error === "no-speech"
+          ? "声が聞き取れませんでした"
+          : `音声認識エラー (${e.error})`;
       }
       if (!settled) cleanup();
+      if (permBlocked && isMobileDevice()) {
+        $("chatInput")?.focus();
+      }
     };
 
     rec.onend = () => {
@@ -996,27 +1033,7 @@
     }
   }
 
-  async function ensureMicrophoneAccess() {
-    if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== "function") {
-      return true;
-    }
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      stream.getTracks().forEach((t) => t.stop());
-      return true;
-    } catch (err) {
-      const badge = $("statusBadge");
-      if (badge) {
-        badge.textContent =
-          err && err.name === "NotAllowedError"
-            ? "マイク権限がオフです（サイトから離れるとリセットされます）"
-            : "マイクにアクセスできません。文字入力をお使いください。";
-      }
-      return false;
-    }
-  }
-
-  async function toggleVoice() {
+  function toggleVoice() {
     clearVoiceStartTimer();
 
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -1040,7 +1057,18 @@
       return;
     }
 
-    if (state.isSpeaking) {
+    // スマホでは読み上げのアンロック・解除を最小限にし、マイク起動の同期性を優先
+    if (!isMobileDevice()) {
+      unlockSpeech(false);
+    } else if ("speechSynthesis" in window && window.speechSynthesis.paused) {
+      try {
+        window.speechSynthesis.resume();
+      } catch {
+        // ignore
+      }
+    }
+
+    if (state.isSpeaking && !isMobileDevice()) {
       stopSpeech();
     }
 
@@ -1051,15 +1079,6 @@
         prev.abort();
       } catch {
         // ignore
-      }
-    }
-
-    if (isIOSWebKit()) {
-      const ok = await ensureMicrophoneAccess();
-      if (!ok) {
-        setMicListening(false);
-        if (!state.isSpeaking) sprite.setMode("idle");
-        return;
       }
     }
 
@@ -1074,13 +1093,16 @@
       if (recognition === nextRec) recognition = null;
       setMicListening(false);
       const badge = $("statusBadge");
-      if (badge) badge.textContent = "マイク起動に失敗しました。文字入力もお試しください。";
+      if (badge) badge.textContent = "マイク起動に失敗しました。下の入力欄もお試しください。";
       if (!state.isSpeaking) sprite.setMode("idle");
+      if (isMobileDevice()) {
+        $("chatInput")?.focus();
+      }
     }
   }
 
   function submitInput() {
-    unlockSpeech();
+    unlockSpeech(false);
     const input = $("chatInput");
     if (!input) return;
     const text = input.value;
@@ -1110,7 +1132,7 @@
 
     document.querySelectorAll(".char-card").forEach((btn) => {
       btn.addEventListener("click", () => {
-        unlockSpeech();
+        unlockSpeech(true);
         const charId = btn.dataset.char;
         if (charId) {
           setCharacter(charId);
@@ -1135,13 +1157,13 @@
         stopSpeech();
         sprite.setMode("idle");
       } else {
-        unlockSpeech();
+        unlockSpeech(true);
       }
     });
 
     document.querySelectorAll(".chip").forEach((btn) => {
       btn.addEventListener("click", () => {
-        unlockSpeech();
+        unlockSpeech(false);
         askKoi(btn.dataset.prompt || "");
       });
     });
