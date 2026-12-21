@@ -282,6 +282,10 @@
     }
     if (
       m.includes("服") ||
+      m.includes("アパレル") ||
+      m.includes("ファッション") ||
+      m.includes("スーパー") ||
+      m.includes("イオン") ||
       m.includes("買") ||
       m.includes("ショップ") ||
       m.includes("shop") ||
@@ -291,7 +295,11 @@
     }
     if (
       m.includes("コンビニ") ||
+      m.includes("ファミマ") ||
+      m.includes("セブン") ||
+      m.includes("ローソン") ||
       m.includes("薬局") ||
+      m.includes("ドラッグ") ||
       m.includes("銀行") ||
       m.includes("施設")
     ) {
