@@ -48,9 +48,11 @@
   });
 
   let recognition = null;
+  let activeUtterance = null;
   let voiceStartTimer = null;
   let excitedTimer = null;
   let speakTimer = null;
+  let speakGuardTimer = null;
   let audioUnlocked = false;
   let locateInFlight = null;
   let refreshInFlight = null;
@@ -91,6 +93,13 @@
     }
   }
 
+  function clearSpeakGuardTimer() {
+    if (speakGuardTimer) {
+      clearTimeout(speakGuardTimer);
+      speakGuardTimer = null;
+    }
+  }
+
   function clearVoiceStartTimer() {
     if (voiceStartTimer) {
       clearTimeout(voiceStartTimer);
@@ -99,12 +108,18 @@
   }
 
   function unlockSpeech() {
-    if (audioUnlocked || !("speechSynthesis" in window)) return;
+    if (!("speechSynthesis" in window)) return;
     try {
-      const u = new SpeechSynthesisUtterance("");
-      u.volume = 0;
-      window.speechSynthesis.speak(u);
-      audioUnlocked = true;
+      if (window.speechSynthesis.paused) {
+        window.speechSynthesis.resume();
+      }
+      if (!audioUnlocked) {
+        const u = new SpeechSynthesisUtterance(" ");
+        u.lang = "ja-JP";
+        u.volume = 0.01;
+        window.speechSynthesis.speak(u);
+        audioUnlocked = true;
+      }
     } catch {
       // ignore
     }
@@ -273,14 +288,32 @@
 
   function stopSpeech() {
     clearSpeakTimer();
+    clearSpeakGuardTimer();
     speechSeq += 1;
     state.isSpeaking = false;
+    activeUtterance = null;
     if ("speechSynthesis" in window) {
       try {
-        window.speechSynthesis.cancel();
+        if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
+          window.speechSynthesis.cancel();
+        }
       } catch {
         // ignore
       }
+    }
+  }
+
+  function pickJapaneseVoice() {
+    if (!("speechSynthesis" in window)) return null;
+    try {
+      const voices = window.speechSynthesis.getVoices() || [];
+      return (
+        voices.find((v) => /ja(-|_)?JP/i.test(v.lang) && /kyoko|hattori|siri|google/i.test(v.name)) ||
+        voices.find((v) => /ja(-|_)?JP/i.test(v.lang)) ||
+        null
+      );
+    } catch {
+      return null;
     }
   }
 
@@ -309,49 +342,65 @@
     }
 
     clearSpeakTimer();
+    clearSpeakGuardTimer();
     const mySeq = ++speechSeq;
     lastSpokenText = cleaned;
     lastSpokenAt = now;
     const profile = getCharacterProfile();
 
+    const finishSpeak = () => {
+      if (mySeq !== speechSeq) return;
+      clearSpeakGuardTimer();
+      state.isSpeaking = false;
+      activeUtterance = null;
+      sprite.setMode("idle");
+      if (onDone) onDone();
+    };
+
     const startUtterance = () => {
       if (mySeq !== speechSeq) return;
       try {
+        if (window.speechSynthesis.paused) {
+          window.speechSynthesis.resume();
+        }
         const utter = new SpeechSynthesisUtterance(cleaned);
         utter.lang = "ja-JP";
+        const voice = pickJapaneseVoice();
+        if (voice) utter.voice = voice;
         utter.pitch = profile.pitch;
         utter.rate = profile.rate;
+
+        let started = false;
         utter.onstart = () => {
           if (mySeq !== speechSeq) return;
+          started = true;
           clearExcitedTimer();
           state.isSpeaking = true;
           sprite.setMode("speaking");
         };
-        utter.onend = () => {
-          if (mySeq !== speechSeq) return;
-          state.isSpeaking = false;
-          sprite.setMode("idle");
-          if (onDone) onDone();
-        };
-        utter.onerror = () => {
-          if (mySeq !== speechSeq) return;
-          state.isSpeaking = false;
-          sprite.setMode("idle");
-          if (onDone) onDone();
-        };
+        utter.onend = finishSpeak;
+        utter.onerror = finishSpeak;
+
+        activeUtterance = utter;
         window.speechSynthesis.speak(utter);
+
+        // iOSでonstart/onendが欠落して無音のまま固まるのを防ぐ保険
+        const estimatedMs = Math.min(18000, Math.max(3500, cleaned.length * 160));
+        speakGuardTimer = setTimeout(() => {
+          if (mySeq !== speechSeq) return;
+          if (!started || state.isSpeaking) {
+            finishSpeak();
+          }
+        }, estimatedMs);
       } catch {
-        if (mySeq !== speechSeq) return;
-        state.isSpeaking = false;
-        sprite.setMode("idle");
-        if (onDone) onDone();
+        finishSpeak();
       }
     };
 
     try {
-      if (cancelPrevious) {
+      if (cancelPrevious && (window.speechSynthesis.speaking || window.speechSynthesis.pending)) {
         window.speechSynthesis.cancel();
-        speakTimer = setTimeout(startUtterance, 65);
+        speakTimer = setTimeout(startUtterance, 140);
       } else {
         startUtterance();
       }
@@ -886,7 +935,15 @@
     rec.interimResults = false;
     rec.maxAlternatives = 1;
 
+    let settled = false;
+    const cleanup = () => {
+      if (recognition === rec) recognition = null;
+      setMicListening(false);
+      if (!state.isSpeaking) sprite.setMode("idle");
+    };
+
     rec.onstart = () => {
+      settled = false;
       setMicListening(true);
       sprite.setMode("thinking");
       if ($("userBubble")) {
@@ -896,13 +953,13 @@
 
     rec.onresult = (e) => {
       const text = e.results?.[0]?.[0]?.transcript || "";
+      settled = true;
       setMicListening(false);
+      if (recognition === rec) recognition = null;
       if (text) askKoi(text);
     };
 
     rec.onerror = (e) => {
-      setMicListening(false);
-      if (recognition === rec) recognition = null;
       const badge = $("statusBadge");
       if (badge) {
         badge.textContent =
@@ -912,13 +969,11 @@
             ? "声が聞き取れませんでした"
             : `音声認識エラー (${e.error})`;
       }
-      if (!state.isSpeaking) sprite.setMode("idle");
+      if (!settled) cleanup();
     };
 
     rec.onend = () => {
-      setMicListening(false);
-      if (recognition === rec) recognition = null;
-      if (!state.isSpeaking) sprite.setMode("idle");
+      cleanup();
     };
 
     return rec;
@@ -928,9 +983,17 @@
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SR) return;
     recognition = null;
+    if ("speechSynthesis" in window && typeof window.speechSynthesis.getVoices === "function") {
+      try {
+        window.speechSynthesis.getVoices();
+      } catch {
+        // ignore
+      }
+    }
   }
 
   function toggleVoice() {
+    unlockSpeech();
     clearVoiceStartTimer();
 
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -954,19 +1017,18 @@
       return;
     }
 
-    // iOSで読み上げキャンセルとstart()が衝突するのを避けるため、
-    // 読み上げ中なら止めるが、同期的に次インスタンスを起動する
     if (state.isSpeaking) {
       stopSpeech();
     }
 
     if (recognition) {
+      const prev = recognition;
+      recognition = null;
       try {
-        recognition.abort();
+        prev.abort();
       } catch {
         // ignore
       }
-      recognition = null;
     }
 
     const nextRec = createRecognition();
@@ -977,7 +1039,7 @@
       nextRec.start();
     } catch (err) {
       console.warn("SpeechRecognition start failed:", err);
-      recognition = null;
+      if (recognition === nextRec) recognition = null;
       setMicListening(false);
       const badge = $("statusBadge");
       if (badge) badge.textContent = "マイク起動に失敗しました。もう一度押してください。";
@@ -1040,6 +1102,8 @@
       if (!state.autoSpeak) {
         stopSpeech();
         sprite.setMode("idle");
+      } else {
+        unlockSpeech();
       }
     });
 
