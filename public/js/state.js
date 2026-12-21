@@ -20,8 +20,7 @@
     navi: {
       id: "navi",
       name: "案内ナビくん",
-      sheetSrc: "./assets/NaviAI.png",
-      // もし NaviAI.png が未配置・大文字小文字違いで表示されない場合の切り分け用
+      sheetSrc: "./assets/naviAI.png",
       fallbackSheetSrc: "./assets/KoiAI.png",
       cols: 8,
       rows: 4,
