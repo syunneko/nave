@@ -1,5 +1,6 @@
 (function () {
   const state = window.KoiState;
+  const search = window.KoiSearch || {};
   const $ = (id) => document.getElementById(id);
 
   const MAX_SPOKEN_SPOTS = 2;
@@ -61,21 +62,6 @@
 
   const TILE_TEMPLATES = ["/api/tile/{z}/{x}/{y}.png"];
   const tileImageCache = new Map();
-
-  const FOOD_KEYWORD_GROUPS = [
-    { terms: ["うどん", "udon"], label: "うどん" },
-    { terms: ["そば", "蕎麦", "soba"], label: "そば" },
-    { terms: ["コーヒー", "珈琲", "coffee", "エスプレッソ", "焙煎"], label: "コーヒー" },
-    { terms: ["ハンバーガー", "バーガー", "burger"], label: "ハンバーガー" },
-    { terms: ["ラーメン", "らーめん", "ramen"], label: "ラーメン" },
-    { terms: ["寿司", "すし", "sushi"], label: "寿司" },
-    { terms: ["焼肉", "やきにく", "yakiniku"], label: "焼肉" },
-    { terms: ["カレー", "curry"], label: "カレー" },
-    { terms: ["パン", "ベーカリー", "bakery"], label: "パン" },
-    { terms: ["スイーツ", "ケーキ", "デザート", "甘味"], label: "スイーツ" },
-    { terms: ["居酒屋", "飲み屋", "酒場"], label: "居酒屋" },
-    { terms: ["弁当", "テイクアウト"], label: "弁当" },
-  ];
 
   function sleep(ms) {
     return new Promise((resolve) => setTimeout(resolve, ms));
@@ -203,110 +189,6 @@
       m.includes("そこへ") ||
       m.includes("そこまで")
     );
-  }
-
-  function pickDestinationSpot(message) {
-    const candidates =
-      Array.isArray(state.lastSpokenSpots) && state.lastSpokenSpots.length > 0
-        ? state.lastSpokenSpots
-        : state.spots || [];
-    if (candidates.length === 0) return null;
-
-    const m = String(message || "").toLowerCase();
-    if (m.includes("2つ目") || m.includes("ふたつめ") || m.includes("もう一方")) {
-      return candidates[1] || candidates[0];
-    }
-    const matched = candidates.find((s) => m.includes(String(s.name || "").toLowerCase()));
-    return matched || candidates[0];
-  }
-
-  function detectFoodKeywords(message) {
-    const m = String(message || "").toLowerCase();
-    const matched = [];
-    for (const group of FOOD_KEYWORD_GROUPS) {
-      if (group.terms.some((t) => m.includes(t.toLowerCase()))) {
-        matched.push(...group.terms.map((t) => t.toLowerCase()));
-      }
-    }
-    return matched;
-  }
-
-  function prioritizeSpotsByMessage(spots, message) {
-    const keywords = detectFoodKeywords(message);
-    if (!Array.isArray(spots) || spots.length === 0) {
-      return [];
-    }
-    if (keywords.length === 0) {
-      return spots;
-    }
-
-    const matched = [];
-    const others = [];
-    for (const spot of spots) {
-      const nameLower = String(spot.name || "").toLowerCase();
-      if (keywords.some((k) => nameLower.includes(k))) {
-        matched.push(spot);
-      } else {
-        others.push(spot);
-      }
-    }
-    return matched.length > 0 ? [...matched, ...others] : spots;
-  }
-
-  function detectRequestedCategories(message) {
-    const m = String(message || "").toLowerCase();
-    const cats = new Set();
-
-    if (m.includes("駅") || m.includes("電車") || m.includes("地下鉄") || m.includes("station")) {
-      cats.add("station");
-    }
-    if (m.includes("バス") || m.includes("bus")) {
-      cats.add("bus");
-    }
-
-    const hasFoodKeyword = detectFoodKeywords(m).length > 0;
-    if (
-      hasFoodKeyword ||
-      m.includes("焼肉") ||
-      m.includes("飯") ||
-      m.includes("食べ") ||
-      m.includes("カフェ") ||
-      m.includes("喫茶") ||
-      m.includes("飲食") ||
-      m.includes("ランチ") ||
-      m.includes("モーニング") ||
-      m.includes("ごはん") ||
-      m.includes("飲")
-    ) {
-      cats.add("food");
-    }
-    if (
-      m.includes("服") ||
-      m.includes("アパレル") ||
-      m.includes("ファッション") ||
-      m.includes("スーパー") ||
-      m.includes("イオン") ||
-      m.includes("買") ||
-      m.includes("ショップ") ||
-      m.includes("shop") ||
-      m.includes("衣類")
-    ) {
-      cats.add("shop");
-    }
-    if (
-      m.includes("コンビニ") ||
-      m.includes("ファミマ") ||
-      m.includes("セブン") ||
-      m.includes("ローソン") ||
-      m.includes("薬局") ||
-      m.includes("ドラッグ") ||
-      m.includes("銀行") ||
-      m.includes("施設")
-    ) {
-      cats.add("facility");
-    }
-
-    return Array.from(cats);
   }
 
   function renderSpots() {
@@ -767,7 +649,10 @@
 
   async function openGuideMapForMessage(message) {
     const isNavi = state.characterId === "navi";
-    const dest = pickDestinationSpot(message);
+    const dest = search.pickDestinationSpot
+      ? search.pickDestinationSpot(message, state)
+      : state.spots?.[0] || null;
+
     if (!dest) {
       const msg = isNavi
         ? "まだ行き先が決まってないよ。先に駅やお店を聞いてね。"
@@ -846,14 +731,18 @@
         return;
       }
 
-      const categories = detectRequestedCategories(trimmed);
+      const categories = search.detectRequestedCategories
+        ? search.detectRequestedCategories(trimmed)
+        : [];
       let coords = state.coords || null;
       let panelSpots =
         categories.length > 0
-          ? prioritizeSpotsByMessage(
-              state.spots.filter((s) => categories.includes(s.category)),
-              trimmed
-            )
+          ? (search.prioritizeSpotsByMessage
+              ? search.prioritizeSpotsByMessage(
+                  state.spots.filter((s) => categories.includes(s.category)),
+                  trimmed
+                )
+              : state.spots.filter((s) => categories.includes(s.category)))
           : [];
 
       const needsReacquire = categories.length > 0 && (!coords || panelSpots.length === 0);
@@ -871,10 +760,10 @@
         if (coords) {
           try {
             const fetched = await window.KoiApi.fetchNearbySpots(coords, categories);
-            panelSpots = prioritizeSpotsByMessage(
-              fetched.filter((s) => categories.includes(s.category)),
-              trimmed
-            );
+            const filtered = fetched.filter((s) => categories.includes(s.category));
+            panelSpots = search.prioritizeSpotsByMessage
+              ? search.prioritizeSpotsByMessage(filtered, trimmed)
+              : filtered;
             if (panelSpots.length > 0) {
               state.spots = panelSpots;
               renderSpots();
